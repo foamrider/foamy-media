@@ -96,6 +96,7 @@ Item {
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
         anchors.verticalCenter: parent.verticalCenter
+        maximumLineCount: 1
         // At rest the label is cut to the slot with an ellipsis; panning it
         // shows the whole title.
         width: root.panning ? labelMetrics.naturalWidth : labelClip.width

@@ -99,12 +99,30 @@ test("player matching: Spotify, YouTube and the window title", () => {
 })
 
 test("the bar label and when the widget shows", () => {
+  const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
   const player = { trackTitle: "Instant Crush", trackArtist: "Daft Punk", isPlaying: true }
   assert.strictEqual(M.barLabel(player, true), "Instant Crush  ·  Daft Punk")
   assert.strictEqual(M.barLabel(player, false), "Instant Crush")
   assert.strictEqual(M.barLabel({ trackTitle: "", trackArtist: "Daft Punk" }, true), "Daft Punk")
   assert.strictEqual(M.barLabel({ trackTitle: "Solo", trackArtist: "" }, true), "Solo")
   assert.strictEqual(M.barLabel(null, true), "")
+
+  // Untrusted MPRIS metadata: fold line breaks and control chars, trim blank-only
+  // values, and cap each single-line field to trackFieldLimit (300 code points).
+  assert.strictEqual(
+    M.barLabel({ trackTitle: "  First\r\nSecond\nThird\u2028Fourth\u0007End  ", trackArtist: "One\nTwo\tThree" }, true, FoamyText.cap),
+    "First Second Third Fourth End  ·  One Two Three"
+  )
+  assert.ok(!M.hasTrackInformation({ trackTitle: "\r\n\t ", trackArtist: "\n " }))
+  const hugeBar = M.barLabel({ trackTitle: "t".repeat(1000), trackArtist: "a".repeat(1000) }, true, FoamyText.cap)
+  assert.strictEqual(hugeBar, "t".repeat(299) + "\u2026  ·  " + "a".repeat(299) + "\u2026")
+  assert.strictEqual(M.trackFieldLimit, 300)
+  assert.strictEqual(M.trackField("\r\n\t  ", FoamyText.cap), "")
+  assert.strictEqual(M.trackField("a".repeat(300), FoamyText.cap), "a".repeat(300))
+  assert.strictEqual(M.trackField("a".repeat(5000), FoamyText.cap), "a".repeat(299) + "\u2026")
+  assert.strictEqual(M.trackField("a".repeat(5000)), "a".repeat(299) + "\u2026")
+  // Cluster-aware when FoamyText.cap is passed: never leaves a combining mark orphaned.
+  assert.strictEqual(M.trackField("a".repeat(298) + "e\u0301zz", FoamyText.cap), "a".repeat(298) + "\u2026")
 
   assert.ok(M.hasTrackInformation(player))
   assert.ok(M.hasTrackInformation({ trackTitle: "", trackArtist: "Daft Punk" }))

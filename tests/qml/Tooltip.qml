@@ -166,7 +166,7 @@ ShellRoot {
   }
 
   function settled(t) {
-    return panel.live && panel.trackTitle === t.title && panel.trackArtist === t.artist && panel.playing === (t.status === "Playing")
+    return panel.live && panel.player.trackTitle === t.title && panel.player.trackArtist === t.artist && panel.playing === (t.status === "Playing")
   }
 
   // Each scripted track in turn: wait until the widget shows it, hover,
@@ -181,6 +181,9 @@ ShellRoot {
         shell.finish()
         return
       }
+      shell.check(panel.trackTitle.indexOf("\n") === -1 && panel.trackTitle.indexOf("\r") === -1 && Array.from(panel.trackTitle).length <= 300, "track " + shell.index + ": Panel.trackTitle is single-line and bounded")
+      shell.check(panel.trackArtist.indexOf("\n") === -1 && panel.trackArtist.indexOf("\r") === -1 && Array.from(panel.trackArtist).length <= 300, "track " + shell.index + ": Panel.trackArtist is single-line and bounded")
+      shell.check(panel.label.indexOf("\n") === -1 && panel.label.indexOf("\r") === -1, "track " + shell.index + ": Panel.label is single-line")
       var prefix = t.status === "Playing" ? "" : "Paused — "
       var raw = prefix + t.title + (t.artist ? "  ·  " + t.artist : "")
       raw = raw.split("tooltip-probe.png").join("control-probe.png")

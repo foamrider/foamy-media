@@ -102,7 +102,7 @@ FoamySettingsPage {
       width: parent.width
       compact: true
       label: page.label("accent")
-      description: FoamyI18n.t("Colors the icon, progress line and controls.")
+      description: FoamyI18n.t("Colors the bar icon, progress line and equalizer.")
       value: page.value("accent")
       options: Prefs.field(Schema.schema, "accent").options.map(function (option) {
         return {
@@ -222,7 +222,16 @@ FoamySettingsPage {
     stepSize: spec.step || 1
     enabled: !page.saving
     onCommitted: function (next) {
-      page.media.save(numberRow.key, next)
+      if (page.media.save(numberRow.key, next) === false)
+        numberRow.saveFailed()
+    }
+    Connections {
+      target: page.media.prefsQueue || null
+      ignoreUnknownSignals: true
+      function onFailed(failedKey) {
+        if (failedKey === numberRow.key)
+          numberRow.saveFailed()
+      }
     }
   }
 
@@ -239,7 +248,16 @@ FoamySettingsPage {
     }
     enabled: !page.saving
     onCommitted: function (next) {
-      page.media.save(textRow.key, next)
+      if (page.media.save(textRow.key, next) === false)
+        textRow.saveFailed()
+    }
+    Connections {
+      target: page.media.prefsQueue || null
+      ignoreUnknownSignals: true
+      function onFailed(failedKey) {
+        if (failedKey === textRow.key)
+          textRow.saveFailed()
+      }
     }
   }
 }

@@ -337,6 +337,7 @@ PanelKeyCatcher {
               text: view.media.trackArtist
               textFormat: Text.PlainText
               horizontalAlignment: Text.AlignLeft
+              maximumLineCount: 1
               elide: Text.ElideRight
               color: FoamyPalette.text
               font.family: FoamyStyle.fontFamily
@@ -348,6 +349,7 @@ PanelKeyCatcher {
               text: view.media.trackAlbum
               textFormat: Text.PlainText
               horizontalAlignment: Text.AlignLeft
+              maximumLineCount: 1
               elide: Text.ElideRight
               color: FoamyPalette.secondaryText
               font.family: FoamyStyle.fontFamily
@@ -450,15 +452,14 @@ PanelKeyCatcher {
           }
           MediaControl {
             key: "playPause"
+            accentFilled: enabled && (hasCursor || hovered || (activeFocus && focusable))
             width: Style.space(48)
             height: width
             radius: FoamyStyle.pillRadius(width)
             glyph: view.media.playing ? "pause" : "play"
             iconSize: FoamyStyle.headerIconSize
-            foreground: Commons.Color.popups.background
-            color: hasCursor || hovered ? Commons.Color.accent : FoamyPalette.text
-            // The kit's accent border cannot be seen on the accent fill.
-            border.color: FoamyPalette.text
+            foreground: accentFilled ? FoamyPalette.accentInk : FoamyPalette.background
+            color: accentFilled ? Commons.Color.accent : FoamyPalette.text
             tooltipText: FoamyI18n.t(view.media.playing ? "Pause" : "Play")
             enabled: view.media.live === true
             onClicked: view.media.playPause()
@@ -710,6 +711,7 @@ PanelKeyCatcher {
     property string key: ""
     property string glyph: ""
     property bool toggledOn: false
+    property bool accentFilled: toggledOn && enabled
     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
     width: Style.space(36)
     height: Style.space(36)
@@ -717,14 +719,14 @@ PanelKeyCatcher {
     iconSize: FoamyStyle.iconSize + Style.space(3)
     hasCursor: view.hasCursor(key)
     cursorByKeys: cursor.byKeys
-    foreground: toggledOn && enabled ? Commons.Color.popups.background : FoamyPalette.secondaryText
+    foreground: accentFilled ? FoamyPalette.accentInk : FoamyPalette.secondaryText
     // The cursor shows on a disabled button too (YouTube's shuffle and
     // repeat, a player that cannot skip): the keys still stop there.
-    color: toggledOn && enabled ? Commons.Color.accent : hasCursor || (hovered && enabled) ? FoamyPalette.hoverFill : "transparent"
-    border.width: hasCursor && cursorByKeys ? 1 : 0
-    // On an accent fill (an active mode) the accent border cannot be seen:
-    // the keys' border takes the text colour there.
-    border.color: toggledOn && enabled ? FoamyPalette.text : Commons.Color.accent
+    color: accentFilled ? Commons.Color.accent : hasCursor || (hovered && enabled) ? FoamyPalette.hoverFill : "transparent"
+    border.width: (activeFocus && focusable) || (hasCursor && cursorByKeys) ? 1 : 0
+    // On an accent fill the accent border cannot be seen: use accentInk so
+    // focus and keys borders read on the fill inside the button.
+    border.color: accentFilled ? FoamyPalette.accentInk : Commons.Color.accent
     onHoveredChanged: if (hovered)
       view.hover(control.key)
     TransportGlyph {

@@ -89,9 +89,8 @@ Panel {
   }
 
   function save(key, value) {
-    var values = {}
-    values[key] = value
-    saveMany(values)
+    localError = ""
+    return prefs.save(key, value)
   }
   // Several keys at once (the browser picker writes up to two): every value
   // is checked before any is written, then the queue saves them in order,
@@ -188,11 +187,11 @@ Panel {
   readonly property bool live: player !== null && player !== undefined
   readonly property bool playing: live && player.isPlaying === true
 
-  readonly property string trackTitle: live ? String(player.trackTitle || "") : ""
-  readonly property string trackArtist: live ? String(player.trackArtist || "") : ""
-  readonly property string trackAlbum: live ? String(player.trackAlbum || "") : ""
+  readonly property string trackTitle: live ? Model.trackField(player.trackTitle, FoamyText.cap) : ""
+  readonly property string trackArtist: live ? Model.trackField(player.trackArtist, FoamyText.cap) : ""
+  readonly property string trackAlbum: live ? Model.trackField(player.trackAlbum, FoamyText.cap) : ""
   readonly property string artUrl: live ? String(player.trackArtUrl || "") : ""
-  readonly property string label: Model.barLabel(player, showArtist)
+  readonly property string label: Model.barLabel(player, showArtist, FoamyText.cap)
   // What hovering hands the host's tooltip: bounded, and literal whatever the
   // host's Text makes of markup (Model.tooltipLabel). Without a player it
   // says what the popup says: an open source (the YouTube window with no

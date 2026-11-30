@@ -19,6 +19,9 @@ Column {
   property bool saving: false
   property bool expanded: false
   readonly property color secondaryForeground: FoamyPalette.secondaryText
+  // Readable on the row's strongest (hover/focus/selected) fill so thin text
+  // and check marks stay >= 4.5:1 in every state.
+  readonly property color accentForeground: FoamyPalette.onSurface(Commons.Color.accent, Qt.tint(FoamyPalette.background, FoamyPalette.hoverFill))
   // Derive the summary and checks from persisted settings, not the last clicked row.
   readonly property string selectedLabel: BrowserSetup.description(Prefs.value(Schema.schema, settings, "youtubeAppId"))
   signal apply(var values)
@@ -263,7 +266,7 @@ Column {
               text: root.tr("Omarchy's YouTube app")
               // The browser line's font (typed, unlike FoamyStyle.font.*).
               font: rowDescription.font
-              color: Commons.Color.accent
+              color: root.accentForeground
               textFormat: Text.PlainText
               elide: Text.ElideRight
             }
@@ -288,7 +291,7 @@ Column {
             width: FoamyStyle.iconSize
             height: width
             name: "check"
-            color: Commons.Color.accent
+            color: root.accentForeground
           }
           MouseArea {
             id: windowMouse

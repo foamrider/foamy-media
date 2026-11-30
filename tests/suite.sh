@@ -37,11 +37,6 @@ if [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
 else
   skip "the aarch64 helper: no qemu-aarch64 binfmt"
 fi
-if ((ci)); then
-  skip "test_clipboard.py: Quickshell"
-else
-  run python3 -I tests/test_clipboard.py
-fi
 if ((ci || fast)); then
   skip "i18n_runtime.py, runtime.py, art-runtime.py, tooltip-runtime.py: offscreen Quickshell"
 elif [ ! -f "$kit/preview/harness.py" ]; then

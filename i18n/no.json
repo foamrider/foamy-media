@@ -62,7 +62,7 @@
   "%1%": "%1 %",
   "Bar": "Linje",
   "Paused tracks stay visible.": "Pausede spor forblir synlige.",
-  "Colors the icon, progress line and controls.": "Fargen på ikonet, fremdriftslinjen og kontrollene.",
+  "Colors the bar icon, progress line and equalizer.": "Fargen på ikonet, fremdriftslinjen og equalizeren i linjen.",
   "Playing": "Spiller",
   "Position": "Posisjon",
   "Show %1": "Vis %1",

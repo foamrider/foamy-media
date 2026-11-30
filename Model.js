@@ -89,11 +89,41 @@ function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
   return findSource(players, "youtube", youtubeWindowTitle, stoppedState, browserName)
 }
 
-function barLabel(player, showArtist) {
+// Single-line cap for untrusted MPRIS title, artist and album text.
+var trackFieldLimit = 300
+
+function capCodePoints(text, max) {
+  var count = 0
+  var last = 0
+  for (var i = 0; i < text.length;) {
+    var code = text.charCodeAt(i)
+    var step = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length
+      && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff ? 2 : 1
+    if (count === max) return text.slice(0, last) + "\u2026"
+    last = i
+    count++
+    i += step
+  }
+  return text
+}
+
+// One untrusted MPRIS metadata field for single-line labels and IPC status:
+// line breaks and control characters become spaces, outer blanks are trimmed,
+// and anything past `limit` (`trackFieldLimit`) ends in "…" within that cap.
+function trackField(value, cap, limit) {
+  var max = limit > 0 ? limit : trackFieldLimit
+  var text = String(value === undefined || value === null ? "" : value)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .trim()
+  if (!text) return ""
+  return typeof cap === "function" ? cap(text, 1, max) : capCodePoints(text, max)
+}
+
+function barLabel(player, showArtist, cap) {
   if (!player) return ""
 
-  var title = String(player.trackTitle || "")
-  var artist = String(player.trackArtist || "")
+  var title = trackField(player.trackTitle, cap)
+  var artist = trackField(player.trackArtist, cap)
 
   if (!title) return artist
   if (!showArtist || !artist) return title
@@ -537,6 +567,8 @@ if (typeof module !== "undefined") {
     findSource: findSource,
     findSpotify: findSpotify,
     findYoutube: findYoutube,
+    trackFieldLimit: trackFieldLimit,
+    trackField: trackField,
     barLabel: barLabel,
     tooltipTitleLimit: tooltipTitleLimit,
     tooltipArtistLimit: tooltipArtistLimit,

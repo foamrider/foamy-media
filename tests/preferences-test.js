@@ -13,6 +13,9 @@ test('the schema agrees with the manifest', () => {
     assert.equal(Prefs.value(S, {}, f.key), manifest.barWidget.defaults[f.key])
     assert.ok(P.labels[f.key], 'settings label for ' + f.key)
   }
+  const accent = P.fields.find(f => f.key === 'accent')
+  assert.ok(accent && accent.description.includes('bar'), 'accent description names the bar indicator')
+  assert.ok(!accent.description.includes('popup controls'), 'accent description does not claim popup controls')
 })
 
 test('YouTube names and app IDs are constrained', () => {

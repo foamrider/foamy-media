@@ -131,7 +131,7 @@ ShellRoot {
         {
           dbusName: "org.mpris.MediaPlayer2.chromium.instance4242"
         }
-      ])
+      ], "chrome-youtube.com__-Default")
     }
   }
 
@@ -267,6 +267,32 @@ ShellRoot {
     }
     return null
   }
+  function findText(item, text) {
+    if (!item)
+      return null
+    if (item.text === text && item.maximumLineCount !== undefined)
+      return item
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var hit = findText(kids[i], text)
+      if (hit)
+        return hit
+    }
+    return null
+  }
+  function findIcon(item, name) {
+    if (!item)
+      return null
+    if (item.name === name && item.color !== undefined)
+      return item
+    var kids = item.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var hit = findIcon(kids[i], name)
+      if (hit)
+        return hit
+    }
+    return null
+  }
   // The settings dropdown with this label.
   function findDropdown(item, label) {
     if (!item)
@@ -381,6 +407,18 @@ ShellRoot {
         var noteBottom = note.mapToItem(vivaldiRow, 0, note.height).y
         check(noteBottom <= vivaldiRow.height, "the row grows to fit the note: " + noteBottom + " > " + vivaldiRow.height)
       }
+      var hintNote = findNamed(chromiumRow, "browserHintNote")
+      var checkMark = findIcon(vivaldiRow, "check")
+      check(hintNote !== null && hintNote.visible, "the hinted row shows Omarchy's YouTube app note")
+      check(checkMark !== null && checkMark.visible, "the selected row shows its check mark")
+      if (hintNote && checkMark) {
+        var savedPickerAccent = Commons.Color.accent
+        Commons.Color.accent = "#1b263b"
+        var rowHoverSurface = Qt.tint(FoamyPalette.background, FoamyPalette.hoverFill)
+        check(FoamyPalette.contrastRatio(hintNote.color, rowHoverSurface) >= 4.5, "hint note stays readable (>= 4.5:1) on the picker row surface")
+        check(FoamyPalette.contrastRatio(checkMark.color, rowHoverSurface) >= 4.5, "selected check icon stays readable (>= 4.5:1) on the picker row surface")
+        Commons.Color.accent = savedPickerAccent
+      }
     }
     picker.expanded = false
 
@@ -404,6 +442,25 @@ ShellRoot {
     barContent.popupOpen = true
     eq(barContent.panning, false, "title rests while the popup is open")
     eq(barContent.progressShown, false, "underline hidden under the open-panel mark")
+    var savedBarLabel = barContent.label
+    barContent.label = "First line\nSecond line"
+    var barLabelText = findNamed(barContent, "mediaBarLabel").children[0]
+    eq(barLabelText.maximumLineCount, 1, "bar marquee label caps maximumLineCount to 1")
+    eq(barLabelText.lineCount, 1, "bar marquee label never stacks multiple lines")
+    barContent.label = savedBarLabel
+    player.trackArtist = "Artist 1\nArtist 2"
+    player.trackAlbum = "Album 1\nAlbum 2"
+    var artistLabel = findText(playerView, "Artist 1\nArtist 2")
+    var albumLabel = findText(playerView, "Album 1\nAlbum 2")
+    check(artistLabel !== null && albumLabel !== null, "hero artist and album labels exist")
+    if (artistLabel && albumLabel) {
+      eq(artistLabel.maximumLineCount, 1, "hero artist label caps maximumLineCount to 1")
+      eq(artistLabel.lineCount, 1, "hero artist label stays on one line")
+      eq(albumLabel.maximumLineCount, 1, "hero album label caps maximumLineCount to 1")
+      eq(albumLabel.lineCount, 1, "hero album label stays on one line")
+    }
+    player.trackArtist = "Artist"
+    player.trackAlbum = ""
     // Spotify sends the title before the artist, a frame apart (stepTwo).
     growBar.label = "Time After Time"
 
@@ -419,6 +476,27 @@ ShellRoot {
     var playButton = transportButton(playerView, "playPause")
     eq(JSON.stringify(keysBorders(playerView)), JSON.stringify(["playPause"]), "the keys' cursor on play/pause has a border")
     check(playButton !== null && !Qt.colorEqual(playButton.border.color, Commons.Color.accent), "the keys' border on play/pause differs from its accent fill")
+    var savedColors = {
+      bg: Commons.Color.background,
+      fg: Commons.Color.foreground,
+      accent: Commons.Color.accent,
+      shellValues: Commons.Color.shellValues
+    }
+    Commons.Color.shellValues = ({})
+    Commons.Color.background = "#101315"
+    Commons.Color.foreground = "#cacccc"
+    Commons.Color.accent = "#1b263b"
+    check(playButton !== null && Qt.colorEqual(playButton.foreground, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(playButton.foreground, Commons.Color.accent) >= 4.5, "play/pause foreground uses accentInk on a dark accent fill")
+    check(playButton !== null && Qt.colorEqual(playButton.border.color, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(playButton.border.color, Commons.Color.accent) >= 4.5, "play/pause keys border reads on a dark accent fill")
+    Commons.Color.background = "#eff1f5"
+    Commons.Color.foreground = "#4c4f69"
+    Commons.Color.accent = "#1d4ed8"
+    check(playButton !== null && Qt.colorEqual(playButton.foreground, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(playButton.foreground, Commons.Color.accent) >= 4.5, "play/pause foreground uses accentInk in a light theme")
+    check(playButton !== null && Qt.colorEqual(playButton.border.color, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(playButton.border.color, Commons.Color.accent) >= 4.5, "play/pause keys border reads in a light theme")
+    Commons.Color.background = savedColors.bg
+    Commons.Color.foreground = savedColors.fg
+    Commons.Color.accent = savedColors.accent
+    Commons.Color.shellValues = savedColors.shellValues
     playerView.moveRequested(-physical, 0)
     eq(playerView.cursorKey, "previous", "left moves to previous")
     eq(JSON.stringify(keysBorders(playerView)), JSON.stringify(["previous"]), "the keys' cursor on previous has the accent border, no other stop")
@@ -428,6 +506,21 @@ ShellRoot {
     var shuffleButton = transportButton(playerView, "shuffle")
     eq(JSON.stringify(keysBorders(playerView)), JSON.stringify(["shuffle"]), "the keys' cursor on an active shuffle has a border")
     check(shuffleButton !== null && !Qt.colorEqual(shuffleButton.border.color, Commons.Color.accent), "the keys' border on an active shuffle differs from its accent fill")
+    Commons.Color.shellValues = ({})
+    Commons.Color.background = "#101315"
+    Commons.Color.foreground = "#cacccc"
+    Commons.Color.accent = "#1b263b"
+    check(shuffleButton !== null && Qt.colorEqual(shuffleButton.foreground, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(shuffleButton.foreground, Commons.Color.accent) >= 4.5, "active shuffle foreground uses accentInk on a dark accent fill")
+    check(shuffleButton !== null && Qt.colorEqual(shuffleButton.border.color, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(shuffleButton.border.color, Commons.Color.accent) >= 4.5, "active shuffle keys border reads on a dark accent fill")
+    Commons.Color.background = "#eff1f5"
+    Commons.Color.foreground = "#4c4f69"
+    Commons.Color.accent = "#1d4ed8"
+    check(shuffleButton !== null && Qt.colorEqual(shuffleButton.foreground, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(shuffleButton.foreground, Commons.Color.accent) >= 4.5, "active shuffle foreground uses accentInk in a light theme")
+    check(shuffleButton !== null && Qt.colorEqual(shuffleButton.border.color, FoamyPalette.accentInk) && FoamyPalette.contrastRatio(shuffleButton.border.color, Commons.Color.accent) >= 4.5, "active shuffle keys border reads in a light theme")
+    Commons.Color.background = savedColors.bg
+    Commons.Color.foreground = savedColors.fg
+    Commons.Color.accent = savedColors.accent
+    Commons.Color.shellValues = savedColors.shellValues
     player.shuffleOn = false
     playerView.moveRequested(physical, 0)
     // A disabled stop (a player that cannot skip back) still shows the
@@ -579,6 +672,9 @@ ShellRoot {
     // A dropdown pick the settings queue refuses shows the saved choice
     // again at once, not for the dropdown's whole hold. Without a module
     // name the widget has no bar entry, and the queue refuses every save.
+    var accentDropdown = shell.findDropdown(view.settingsPage, view.settingsPage.label("accent"))
+    if (accentDropdown)
+      eq(accentDropdown.description, FoamyI18n.t("Colors the bar icon, progress line and equalizer."), "accent setting description names the bar indicator")
     first.moduleName = ""
     var dropdownKeys = ["scrollAction", "accent"]
     for (var d = 0; d < dropdownKeys.length; d++) {
@@ -590,6 +686,20 @@ ShellRoot {
       dropdown.select(dropdown.options[0].value === savedChoice ? dropdown.options[1].value : dropdown.options[0].value)
       eq(first.settingsError, Prefs.NO_ENTRY, dropdownKeys[d] + ": the queue refuses the pick")
       eq(dropdown.shownValue, savedChoice, dropdownKeys[d] + ": a refused pick shows the saved choice again at once")
+    }
+    var refusedWidth = shell.findKey(view.settingsPage, "maxLabelWidth")
+    var refusedMpris = shell.findKey(view.settingsPage, "youtubeMprisName")
+    if (refusedWidth && refusedMpris) {
+      refusedWidth.field.text = "260"
+      refusedWidth.dirty = true
+      refusedWidth.commitEdit(false)
+      eq(first.settingsError, Prefs.NO_ENTRY, "maxLabelWidth: the queue refuses the save without a bar entry")
+      eq(refusedWidth.field.text, refusedWidth.format(refusedWidth.value), "maxLabelWidth: a refused save restores the saved number at once")
+      refusedMpris.field.text = "chromium"
+      refusedMpris.dirty = true
+      refusedMpris.commitEdit(false)
+      eq(first.settingsError, Prefs.NO_ENTRY, "youtubeMprisName: the queue refuses the save without a bar entry")
+      eq(refusedMpris.field.text, refusedMpris.value, "youtubeMprisName: a refused save restores the saved text at once")
     }
     first.moduleName = "foamy.media"
     first.save("showArtist", false)
@@ -648,6 +758,18 @@ ShellRoot {
       width.commitEdit(false)
       eq(mockBar.saved.length, before + 1, "a changed value commits once")
       eq(mockBar.saved[mockBar.saved.length - 1].settings.maxLabelWidth, 250, "saved value")
+      first.moduleName = ""
+      width.field.text = "275"
+      width.dirty = true
+      width.commitEdit(false)
+      eq(width.field.text, width.format(250), "refused number reverts to 250")
+      first.moduleName = "foamy.media"
+      width.field.text = "275"
+      width.dirty = true
+      width.commitEdit(false)
+      eq(mockBar.saved[mockBar.saved.length - 1].settings.maxLabelWidth, 275, "same number input can be retried after saveFailed()")
+      eq(first.save("maxLabelWidth", 9999), false, "save() returns false when the queue refuses an invalid value")
+      eq(first.settingsError, Prefs.NOT_ALLOWED, "save() reports schema refusal through the queue")
     }
     // No Browser or Profile rows: YouTube is focus-only.
     eq(shell.findKey(view.settingsPage, "youtubeBrowser"), null, "no browser field")
@@ -656,6 +778,17 @@ ShellRoot {
     var mpris = shell.findKey(view.settingsPage, "youtubeMprisName")
     check(mpris !== null, "MPRIS name field")
     if (mpris) {
+      first.moduleName = ""
+      mpris.field.text = "brave"
+      mpris.dirty = true
+      mpris.commitEdit(false)
+      eq(mpris.field.text, mpris.value, "refused MPRIS text reverts")
+      first.moduleName = "foamy.media"
+      mpris.field.text = "brave"
+      mpris.dirty = true
+      mpris.commitEdit(false)
+      eq(mockBar.saved[mockBar.saved.length - 1].settings.youtubeMprisName, "brave", "same text input can be retried after saveFailed()")
+      first.save("youtubeMprisName", "chromium")
       mpris.field.text = "--evil"
       mpris.dirty = true
       mpris.commitEdit(false)
@@ -893,6 +1026,7 @@ ShellRoot {
       property int playbackState: isPlaying ? MprisPlaybackState.Playing : MprisPlaybackState.Paused
       property string trackTitle: "T"
       property string trackArtist: "A"
+      property string trackAlbum: ""
       property bool lengthSupported: true
       property real length: 200
       property bool positionSupported: true
@@ -1104,6 +1238,17 @@ ShellRoot {
       Media.MediaService.selectedSource = "spotify"
       for (var p = 0; p < 3; p++)
         eq(panels.itemAt(p).playing, true, "bar " + p + " plays its stand-in")
+      stand.trackTitle = "Song\r\nSubtitle\n" + new Array(401).join("x")
+      stand.trackArtist = "Band\nMember"
+      stand.trackAlbum = "Disc 1\r\nLive\n" + new Array(401).join("y")
+      check(lead.trackTitle.indexOf("\n") === -1 && lead.trackTitle.indexOf("\r") === -1, "Panel.trackTitle folds line breaks")
+      eq(lead.trackTitle.length, 300, "Panel.trackTitle is capped at 300 code points")
+      eq(lead.trackArtist, "Band Member", "Panel.trackArtist folds line breaks")
+      check(lead.trackAlbum.indexOf("\n") === -1 && lead.trackAlbum.indexOf("\r") === -1 && lead.trackAlbum.length === 300, "Panel.trackAlbum folds line breaks and caps length")
+      check(lead.label.indexOf("\n") === -1 && lead.label.indexOf("\r") === -1, "Panel.label folds line breaks")
+      stand.trackTitle = "T"
+      stand.trackArtist = "A"
+      stand.trackAlbum = ""
       // With the underline off and every popup closed, nothing asks for the
       // position. An absence check, like the paused one below. A 1 s track
       // gets the shortest underline interval (1 s), so a tick that ignores
