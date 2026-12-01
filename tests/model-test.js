@@ -224,6 +224,18 @@ test("the run time is never a negative clock", () => {
   assert.strictEqual(M.formatTime(undefined), "0:00")
 })
 
+for (const [kind, base, accepted] of [
+  ["YouTube page", "https://www.youtube.com/watch?v=", url => M.isYoutubePageUrl(url)],
+  ["remote artwork", "https://i.scdn.co/image/", url => M.artProbeTarget(url) === url],
+  ["local artwork", "file:///tmp/", url => M.artProbeTarget(url) === url.slice(7)]
+]) {
+  test(kind + " rejects oversized metadata URLs", () => {
+    assert.ok(accepted(base.padEnd(4096, "a")), "URL at the metadata limit was refused")
+    for (const size of [4097, 140000])
+      assert.ok(!accepted(base.padEnd(size, "a")), size + "-character URL was accepted")
+  })
+}
+
 test("which art URLs may reach the probe", () => {
   const art = "https://i.scdn.co/image/ab67616d0000b273d1ec82bc061a90006584aa9b"
   assert.strictEqual(M.artProbeTarget(art), art)

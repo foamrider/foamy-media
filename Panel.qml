@@ -44,14 +44,6 @@ Panel {
     moduleName: root.moduleName
     fields: Schema.schema
     settings: root.settings
-    onSaved: function (key, value) {
-      var next = root.browserRemaining[0]
-      if (!next || next.key !== key || next.value !== value)
-        return
-      root.browserRemaining = root.browserRemaining.slice(1)
-      if (root.browserRemaining.length)
-        root.saveNextBrowserKey()
-    }
   }
   // The settings dropdowns link to it, so a pick it refuses gives way at once.
   readonly property alias prefsQueue: prefs
@@ -86,8 +78,9 @@ Panel {
   // Errors that are not a save (an invalid browser suggestion).
   property string localError: ""
   readonly property bool saving: prefs.busy
-  readonly property string settingsError: localError !== "" ? localError : prefs.error
-  readonly property bool retryable: localError === "" && prefs.canRetry
+  property var failedBrowserPick: null
+  readonly property string settingsError: localError || prefs.error || (failedBrowserPick ? "Couldn't save the setting." : "")
+  readonly property bool retryable: localError === "" && !prefs.busy && (prefs.canRetry || failedBrowserPick !== null)
 
   function openSettings() {
     settingsState.show()
@@ -96,46 +89,55 @@ Panel {
     settingsState.hide()
   }
 
-  // The failed key stays first until Retry succeeds. A new edit replaces
-  // that selection, just as it replaces the queue's previous retry.
-  property var browserRemaining: []
-  function saveNextBrowserKey() {
-    var next = browserRemaining[0]
-    return prefs.save(next.key, next.value)
-  }
   function save(key, value) {
-    if (prefs.busy && browserRemaining.length)
-      return false
-    browserRemaining = []
     localError = ""
+    if (failedBrowserPick && key in failedBrowserPick)
+      failedBrowserPick = null
     return prefs.save(key, value)
   }
-  // Several keys at once (the browser picker writes up to two): every value
-  // is checked before any is written, then the queue saves them in order,
-  // each merged over the ones before.
+
   function saveMany(values) {
     if (prefs.busy)
       return false
-    localError = ""
-    browserRemaining = []
     var keys = Object.keys(values)
+    if (keys.length === 1)
+      return save(keys[0], values[keys[0]])
+    localError = ""
+    failedBrowserPick = null
+    prefs.error = ""
+    prefs.lastFailed = null
+    var changed = false
     for (var i = 0; i < keys.length; i++) {
-      if (!Prefs.valid(Schema.schema, keys[i], values[keys[i]])) {
-        localError = "That value isn't allowed."
+      const key = keys[i]
+      if (!Prefs.valid(Schema.schema, key, values[key])) {
+        localError = Prefs.NOT_ALLOWED
         return false
       }
+      if (prefs.effectiveSettings[key] !== values[key])
+        changed = true
     }
-    browserRemaining = keys.map(function (key) {
-      return {
-        key: key,
-        value: values[key]
-      }
-    })
-    return !keys.length || (saveNextBrowserKey() && !prefs.error)
+    if (!changed)
+      return true
+
+    // Omarchy 4.5 writes the whole entry at once. Keep a refused pair for
+    // Retry, which merges it over the latest entry, including other edits.
+    var entry = Prefs.overlay(prefs.effectiveSettings, values)
+    delete entry.id
+    if (!moduleName || !Prefs.canSaveInline(bar) || !Schema.writeBrowserPick(bar, moduleName, entry)) {
+      failedBrowserPick = values
+      return false
+    }
+    for (var j = 0; j < keys.length; j++)
+      prefs.setPending(keys[j], values[keys[j]])
+    prefs.pending = Prefs.settle(prefs.storedSettings, prefs.pending)
+    return true
   }
   function retrySave() {
     localError = ""
-    prefs.retry()
+    if (prefs.canRetry)
+      prefs.retry()
+    else if (failedBrowserPick)
+      saveMany(failedBrowserPick)
   }
 
   readonly property var browserCandidates: editingSettings && browserSettingsOpen ? BrowserSetup.candidates(root.toplevelModel ? root.toplevelModel.values || [] : [], players, root.youtubeAppIdHint) : []
@@ -215,7 +217,7 @@ Panel {
   readonly property string trackTitle: live ? Model.trackField(player.trackTitle, FoamyText.cap) : ""
   readonly property string trackArtist: live ? Model.trackField(player.trackArtist, FoamyText.cap) : ""
   readonly property string trackAlbum: live ? Model.trackField(player.trackAlbum, FoamyText.cap) : ""
-  readonly property string artUrl: live ? String(player.trackArtUrl || "") : ""
+  readonly property string artUrl: live ? Model.metadataUrl(player.trackArtUrl) : ""
   readonly property string label: Model.barLabel(player, showArtist, FoamyText.cap)
   // What hovering hands the host's tooltip: bounded, and literal whatever the
   // host's Text makes of markup (Model.tooltipLabel). Without a player it

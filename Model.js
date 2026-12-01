@@ -16,14 +16,15 @@ function isSpotify(player) {
   return identity === "spotify" || identity === "spotifyd"
 }
 
-function metadataString(player, key) {
-  if (!player || !player.metadata) return ""
-  var value = player.metadata[key]
-  return value === undefined || value === null ? "" : String(value)
+// Bound MPRIS strings before matching, decoding, storing or passing them as argv.
+var metadataInputLimit = 4096
+
+function metadataUrl(value) {
+  return typeof value === "string" && value.length <= metadataInputLimit ? value : ""
 }
 
 function urlHost(value) {
-  var url = String(value || "")
+  var url = metadataUrl(value)
   if (url.indexOf("https://") !== 0 || artUnprintable(url)) return ""
 
   var authority = url.substring(8).split(/[/?#]/)[0]
@@ -38,8 +39,6 @@ function isYoutubePageUrl(value) {
 
 // One fixed-size prefix bounds work even when controls collapse to one
 // space. Exact window matching rejects incomplete titles altogether.
-var metadataInputLimit = 4096
-
 function youtubeWindowTitleMatches(player, windowTitle) {
   if (typeof windowTitle !== "string" || !windowTitle || windowTitle.length > metadataInputLimit) return false
   var raw = player && player.trackTitle
@@ -59,8 +58,8 @@ function isYoutube(player, youtubeWindowTitle, browserName) {
   var dbusName = String(player.dbusName || "").toLowerCase()
   var prefix = "org.mpris.mediaplayer2." + String(browserName || "vivaldi").toLowerCase()
   if (dbusName !== prefix && dbusName.indexOf(prefix + ".") !== 0) return false
-  var pageUrl = metadataString(player, "xesam:url")
-  if (pageUrl !== "") return isYoutubePageUrl(pageUrl)
+  var pageUrl = player.metadata && player.metadata["xesam:url"]
+  if (pageUrl !== undefined && pageUrl !== null && pageUrl !== "") return isYoutubePageUrl(pageUrl)
   return youtubeWindowTitleMatches(player, youtubeWindowTitle)
 }
 
@@ -284,7 +283,7 @@ function artControlChars(value) {
 
 // What to hand the probe, or null when there is nothing worth probing.
 function artProbeTarget(artUrl) {
-  var url = String(artUrl || "")
+  var url = metadataUrl(artUrl)
   if (!url || artUnprintable(url)) return null
 
   if (url.indexOf("file://") === 0) {
@@ -574,7 +573,7 @@ function progressTickInterval(lengthSeconds, widthPixels) {
 if (typeof module !== "undefined") {
   module.exports = {
     isSpotify: isSpotify,
-    metadataString: metadataString,
+    metadataUrl: metadataUrl,
     urlHost: urlHost,
     isYoutubePageUrl: isYoutubePageUrl,
     youtubeWindowTitleMatches: youtubeWindowTitleMatches,

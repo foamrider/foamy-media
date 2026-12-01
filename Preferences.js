@@ -170,10 +170,20 @@ var schema = fields.map(function(field) {
   return out
 })
 
+// The 4.5 host accepts an entire bar entry and returns true after saving it.
+function writeBrowserPick(bar, moduleName, entry) {
+  try {
+    return bar.shell.updateEntryInline(moduleName, entry) === true
+  } catch (error) {
+    console.warn("foamy.media: saving the browser selection failed", error)
+    return false
+  }
+}
+
 function clickAction(button, leftClick) {
   if (button === "middle") return "next"
   if (button !== "left" && button !== "right") return "none"
   return (button === "left") === (leftClick !== "Play/pause") ? "panel" : "playPause"
 }
 if (typeof module !== "undefined") module.exports = {labels: labels, units: units, fields: fields, schema: schema,
-  constraints: constraints, clickAction: clickAction}
+  constraints: constraints, writeBrowserPick: writeBrowserPick, clickAction: clickAction}

@@ -722,22 +722,22 @@ ShellRoot {
       youtubeAppId: "chromium-youtube.com__-Default",
       youtubeMprisName: "chromium"
     })
-    eq(mockBar.saved.length, 3, "browser suggestion saved key by key")
-    if (mockBar.saved.length === 3) {
-      eq(mockBar.saved[2].settings.youtubeAppId, "chromium-youtube.com__-Default", "earlier key kept by the later save")
-      eq(mockBar.saved[2].settings.youtubeMprisName, "chromium", "later key")
+    eq(mockBar.saved.length, 2, "the host receives the whole browser selection in one write")
+    if (mockBar.saved.length === 2) {
+      eq(mockBar.saved[1].settings.youtubeAppId, "chromium-youtube.com__-Default", "picked window")
+      eq(mockBar.saved[1].settings.youtubeMprisName, "chromium", "picked player")
     }
     first.saveMany({
       youtubeMprisName: "--evil",
       youtubeAppId: "chromium-youtube.com__-Default"
     })
-    eq(mockBar.saved.length, 3, "an invalid suggestion writes nothing")
+    eq(mockBar.saved.length, 2, "an invalid suggestion writes nothing")
     check(first.settingsError !== "", "invalid value reported")
     eq(first.retryable, false, "an invalid value is not offered for retry")
     first.saveMany({
       youtubeBrowser: "vivaldi"
     })
-    eq(mockBar.saved.length, 3, "a removed setting can't be written")
+    eq(mockBar.saved.length, 2, "a removed setting can't be written")
     eq(first.preference("showArtist"), false, "saved value read back before the host reflects it")
     // Regression: a settings field follows a change made elsewhere (another
     // monitor, the bar editor) after being focused and left unchanged, and
@@ -1474,46 +1474,43 @@ ShellRoot {
       eq(panel.youtubeAppIdHint, "", "no hint once an app ID is set")
       eq(rows(), omarchyId, "and no marked row")
       eq(Media.MediaService.youtubeAppIdHintAnswers, asked, "one answer per opening, none from a poll")
-      // This bar now has only the CLI fallback. A failed first key must
-      // leave the second alone and Retry must complete the same selection.
-      mockBar.shell = null
+      // The host accepts the new window on its own but refuses any write
+      // containing the new player. A split save would leave a mixed pair.
+      panel.settings = {
+        youtubeAppId: "vivaldi-youtube.com__-Profile_1",
+        youtubeMprisName: "vivaldi"
+      }
+      mockBar.shell = browserHost
       panel.saveMany({
         youtubeAppId: "chrome-youtube.com__-Retry",
         youtubeMprisName: "chromium"
       })
       wait.waitFor(function () {
         return !panel.saving && panel.retryable
-      }, 5000, afterRefusal, "first browser save failed")
+      }, 5000, afterRefusal, "browser selection refused")
     }
-    property FileView savedName: FileView {
-      path: Quickshell.env("FOAMY_OUT") + "/youtubeMprisName"
-      blockAllReads: true
-      printErrors: false
-    }
-    property FileView savedId: FileView {
-      path: Quickshell.env("FOAMY_OUT") + "/youtubeAppId"
-      blockAllReads: true
-      printErrors: false
+    property QtObject browserHost: QtObject {
+      property bool refuse: true
+      function updateEntryInline(id, values) {
+        if (refuse && values.youtubeMprisName === "chromium")
+          return false
+        hintSteps.panel.settings = values
+        return true
+      }
     }
     function afterRefusal() {
-      savedName.reload()
-      eq(savedName.text(), "", "no second browser key was written after the first failed")
-      panel.retrySave()
-      wait.waitFor(function () {
-        return !panel.saving && !panel.retryable
-      }, 5000, afterRetry, "the selection retry completed")
-    }
-    function afterRetry() {
-      savedId.reload()
-      savedName.reload()
+      eq(panel.settings.youtubeAppId, "vivaldi-youtube.com__-Profile_1", "a refused browser pick keeps the saved window")
+      eq(panel.settings.youtubeMprisName, "vivaldi", "a refused browser pick keeps the saved player")
+      panel.save("maxLabelWidth", 310)
       panel.closeSettings()
-      panel.settings = {
-        youtubeAppId: JSON.parse(savedId.text() || "null"),
-        youtubeMprisName: JSON.parse(savedName.text() || "null")
-      }
       panel.openSettings()
-      eq(panel.settings.youtubeAppId, "chrome-youtube.com__-Retry", "reopened settings read the retried window")
-      eq(panel.settings.youtubeMprisName, "chromium", "reopened settings read the retried player")
+      check(panel.retryable && panel.settingsError !== "", "an unrelated edit and reopening preserve Retry")
+      browserHost.refuse = false
+      panel.retrySave()
+      eq(panel.settings.youtubeAppId, "chrome-youtube.com__-Retry", "Retry saves the picked window")
+      eq(panel.settings.youtubeMprisName, "chromium", "Retry saves the picked player")
+      eq(panel.settings.maxLabelWidth, 310, "Retry preserves the intervening edit")
+      check(!panel.retryable && panel.settingsError === "", "successful Retry clears the error")
       panel.close()
       panel.destroy()
       // tests/runtime.py's IPC checks expect no player on the leader.
