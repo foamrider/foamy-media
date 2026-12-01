@@ -1,0 +1,28 @@
+#!/bin/bash
+# Omarchy 4.5's inline update acknowledges memory before its FileView writes.
+# Use the same source selector as omarchy-bar get, reading both fields from
+# one bounded snapshot. Separate get calls could span different revisions.
+set -uo pipefail
+
+matches() {
+  local file
+  file=$(bash -c '
+    source "$(type -P omarchy-shell-config)" || exit 1
+    # Defaults are not evidence that the user config was written.
+    [[ $(source_file) == "$CONFIG_FILE" ]] && printf "%s\n" "$CONFIG_FILE"
+  ') || return 1
+  [[ -f $file ]] || return 1
+  head -c 1048577 -- "$file" | jq -Rse --arg id "$1" --arg app "$2" --arg player "$3" '
+    utf8bytelength <= 1048576 and (fromjson |
+      .version == 1 and
+      ([.bar.layout[]?[]? | objects | select(.id == $id)] |
+       length > 0 and all(.[]; .youtubeAppId == $app and .youtubeMprisName == $player)))
+  ' >/dev/null 2>&1
+}
+
+# Only re-read. A slow host write must never cause a second write.
+for delay in 0 0.1 0.2 0.4; do
+  if [[ $delay != 0 ]]; then sleep "$delay"; fi
+  if matches "$@"; then exit 0; fi
+done
+exit 1

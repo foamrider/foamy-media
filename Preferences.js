@@ -170,7 +170,7 @@ var schema = fields.map(function(field) {
   return out
 })
 
-// The 4.5 host accepts an entire bar entry and returns true after saving it.
+// The 4.5 host accepts an entire entry. Panel verifies its asynchronous write.
 function writeBrowserPick(bar, moduleName, entry) {
   try {
     return bar.shell.updateEntryInline(moduleName, entry) === true

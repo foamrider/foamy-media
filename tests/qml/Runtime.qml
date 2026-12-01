@@ -719,25 +719,16 @@ ShellRoot {
     eq(first.preference("youtubeBrowser"), undefined, "the legacy browser key is no setting")
     eq(first.preference("youtubeAppId"), "vivaldi-youtube.com__-Default", "a legacy entry reads the app ID default")
     first.saveMany({
-      youtubeAppId: "chromium-youtube.com__-Default",
-      youtubeMprisName: "chromium"
-    })
-    eq(mockBar.saved.length, 2, "the host receives the whole browser selection in one write")
-    if (mockBar.saved.length === 2) {
-      eq(mockBar.saved[1].settings.youtubeAppId, "chromium-youtube.com__-Default", "picked window")
-      eq(mockBar.saved[1].settings.youtubeMprisName, "chromium", "picked player")
-    }
-    first.saveMany({
       youtubeMprisName: "--evil",
       youtubeAppId: "chromium-youtube.com__-Default"
     })
-    eq(mockBar.saved.length, 2, "an invalid suggestion writes nothing")
+    eq(mockBar.saved.length, 1, "an invalid suggestion writes nothing")
     check(first.settingsError !== "", "invalid value reported")
     eq(first.retryable, false, "an invalid value is not offered for retry")
     first.saveMany({
       youtubeBrowser: "vivaldi"
     })
-    eq(mockBar.saved.length, 2, "a removed setting can't be written")
+    eq(mockBar.saved.length, 1, "a removed setting can't be written")
     eq(first.preference("showArtist"), false, "saved value read back before the host reflects it")
     // Regression: a settings field follows a change made elsewhere (another
     // monitor, the bar editor) after being focused and left unchanged, and
@@ -1474,43 +1465,106 @@ ShellRoot {
       eq(panel.youtubeAppIdHint, "", "no hint once an app ID is set")
       eq(rows(), omarchyId, "and no marked row")
       eq(Media.MediaService.youtubeAppIdHintAnswers, asked, "one answer per opening, none from a poll")
-      // The host accepts the new window on its own but refuses any write
-      // containing the new player. A split save would leave a mixed pair.
-      panel.settings = {
-        youtubeAppId: "vivaldi-youtube.com__-Profile_1",
-        youtubeMprisName: "vivaldi"
-      }
       mockBar.shell = browserHost
-      panel.saveMany({
+      panel.settings = originalEntry
+      browserHost.refuse = true
+      eq(panel.saveMany(pick), false, "a refused host write reports failure")
+      eq(panel.settings.youtubeAppId, originalEntry.youtubeAppId, "a refused pair keeps the window")
+      eq(panel.settings.youtubeMprisName, originalEntry.youtubeMprisName, "a refused pair keeps the player")
+      browserHost.refuse = false
+      // 4.5 reflects the whole entry before its asynchronous disk write.
+      // The first attempt only changes memory.
+      panel.saveMany(pick)
+      eq(panel.saveMany(pick), false, "a second pick waits while the first is being verified")
+      wait.waitFor(function () {
+        return !panel.saving
+      }, 5000, afterLostWrite, "the browser write settles")
+    }
+    readonly property var originalEntry: ({
+        id: "foamy.media",
+        youtubeAppId: "vivaldi-youtube.com__-Profile_1",
+        youtubeMprisName: "vivaldi",
+        extra: "kept"
+      })
+    readonly property var pick: ({
         youtubeAppId: "chrome-youtube.com__-Retry",
         youtubeMprisName: "chromium"
       })
-      wait.waitFor(function () {
-        return !panel.saving && panel.retryable
-      }, 5000, afterRefusal, "browser selection refused")
-    }
+    property int pairWrites: 0
     property QtObject browserHost: QtObject {
-      property bool refuse: true
+      property bool writable: false
+      property bool refuse: false
       function updateEntryInline(id, values) {
-        if (refuse && values.youtubeMprisName === "chromium")
+        const entry = Object.assign({
+          id: id
+        }, values)
+        if (refuse || Prefs.equal(entry, hintSteps.panel.settings))
           return false
-        hintSteps.panel.settings = values
+        hintSteps.panel.settings = entry
+        if (values.youtubeAppId === hintSteps.pick.youtubeAppId && values.youtubeMprisName === hintSteps.pick.youtubeMprisName)
+          hintSteps.pairWrites++
+        if (writable)
+          hintSteps.storedConfig.setText(JSON.stringify({
+            version: 1,
+            bar: {
+              layout: {
+                left: [entry]
+              }
+            }
+          }))
         return true
       }
     }
-    function afterRefusal() {
-      eq(panel.settings.youtubeAppId, "vivaldi-youtube.com__-Profile_1", "a refused browser pick keeps the saved window")
-      eq(panel.settings.youtubeMprisName, "vivaldi", "a refused browser pick keeps the saved player")
-      panel.save("maxLabelWidth", 310)
+    property FileView storedConfig: FileView {
+      path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
+      blockWrites: true
+    }
+    function afterLostWrite() {
+      check(panel.retryable && panel.settingsError !== "", "an accepted write missing from disk keeps Retry")
+      eq(pairWrites, 1, "one host write for the complete pick")
+      // A valid file can also lag memory. Only one field matches the pick.
+      storedConfig.setText(JSON.stringify({
+        version: 1,
+        bar: {
+          layout: {
+            left: [Object.assign({}, originalEntry, {
+                youtubeAppId: pick.youtubeAppId
+              })]
+          }
+        }
+      }))
       panel.closeSettings()
       panel.openSettings()
-      check(panel.retryable && panel.settingsError !== "", "an unrelated edit and reopening preserve Retry")
-      browserHost.refuse = false
       panel.retrySave()
-      eq(panel.settings.youtubeAppId, "chrome-youtube.com__-Retry", "Retry saves the picked window")
-      eq(panel.settings.youtubeMprisName, "chromium", "Retry saves the picked player")
-      eq(panel.settings.maxLabelWidth, 310, "Retry preserves the intervening edit")
-      check(!panel.retryable && panel.settingsError === "", "successful Retry clears the error")
+      wait.waitFor(function () {
+        return !panel.saving
+      }, 5000, afterUnchanged, "Retry checks an unchanged host entry")
+    }
+    function afterUnchanged() {
+      check(panel.retryable && panel.settingsError !== "", "matching memory alone cannot clear Retry")
+      eq(pairWrites, 1, "rechecking the optimistic entry causes no duplicate write")
+      // A repaired host reloads its durable config. Edit another setting
+      // before retrying, so the merge must use the refreshed entry.
+      panel.settings = JSON.parse(storedConfig.text()).bar.layout.left[0]
+      browserHost.writable = true
+      panel.save("maxLabelWidth", 310)
+      check(panel.retryable, "an unrelated edit and reopening preserve Retry")
+      panel.retrySave()
+      wait.waitFor(function () {
+        return !panel.saving
+      }, 5000, afterRecovery, "the repaired host saves the pair")
+    }
+    function afterRecovery() {
+      eq(pairWrites, 2, "recovery writes the whole selection once")
+      check(!panel.retryable && panel.settingsError === "", "verified Retry clears the error")
+      panel.saveMany(pick)
+      wait.waitFor(function () {
+        return !panel.saving
+      }, 5000, afterDuplicate, "selecting the stored pair again")
+    }
+    function afterDuplicate() {
+      eq(pairWrites, 2, "choosing the stored pick causes no duplicate write")
+      check(!panel.retryable && panel.settingsError === "", "the stored pair still verifies")
       panel.close()
       panel.destroy()
       // tests/runtime.py's IPC checks expect no player on the leader.

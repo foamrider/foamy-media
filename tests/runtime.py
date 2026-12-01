@@ -104,7 +104,11 @@ def run(host, lang):
         plugin=PLUGIN,
         language=lang,
         prefix=f"foamy-media-runtime-{host}-{lang}-",
-        fakebin={"omarchy-webapp-window-class": WINDOW_CLASS, "omarchy": "#!/bin/sh\nexit 1\n"},
+        fakebin={
+            "omarchy-webapp-window-class": WINDOW_CLASS,
+            "omarchy": "#!/bin/sh\nexit 1\n",
+            "omarchy-shell-config": 'CONFIG_FILE="$HOME/.config/omarchy/shell.json"\nsource_file() { echo "$CONFIG_FILE"; }\n',
+        },
     )
     # The harness gives each run a private session bus: no live MPRIS player.
     # The shell holds after its checks until the IPC call is made; stop() ends it.
@@ -114,6 +118,9 @@ def run(host, lang):
     hint = lang == "en"
     if hint:
         r.env["FOAMY_HINT"] = "1"
+        config = Path(r.env["HOME"]) / ".config/omarchy/shell.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text("{invalid JSON")
     r.start()
     try:
         instance_id = instance(r)
@@ -134,6 +141,17 @@ def run(host, lang):
     if (r.out / "window-class-flood-complete").exists():
         failures.append("FOAMY FAIL the window-class output was read past its 512-byte bound")
     if hint:
+        # Read after the shell stops, independently of its FileView cache.
+        if json.loads(config.read_text())["bar"]["layout"]["left"] != [
+            {
+                "id": "foamy.media",
+                "youtubeAppId": "chrome-youtube.com__-Retry",
+                "youtubeMprisName": "chromium",
+                "extra": "kept",
+                "maxLabelWidth": 310,
+            }
+        ]:
+            failures.append("FOAMY FAIL a fresh read lost the browser pick or an unrelated setting")
         functions = ipc_functions(shown, "foamy.media")
         if functions != IPC_FUNCTIONS:
             failures.append(

@@ -1,5 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import qs.Commons
@@ -77,10 +79,11 @@ Panel {
   property bool browserSettingsOpen: false
   // Errors that are not a save (an invalid browser suggestion).
   property string localError: ""
-  readonly property bool saving: prefs.busy
+  property bool checkingBrowserPick: false
+  readonly property bool saving: prefs.busy || checkingBrowserPick
   property var failedBrowserPick: null
-  readonly property string settingsError: localError || prefs.error || (failedBrowserPick ? "Couldn't save the setting." : "")
-  readonly property bool retryable: localError === "" && !prefs.busy && (prefs.canRetry || failedBrowserPick !== null)
+  readonly property string settingsError: localError || prefs.error || (failedBrowserPick && !checkingBrowserPick ? "Couldn't save the setting." : "")
+  readonly property bool retryable: localError === "" && !saving && (prefs.canRetry || failedBrowserPick !== null)
 
   function openSettings() {
     settingsState.show()
@@ -90,6 +93,8 @@ Panel {
   }
 
   function save(key, value) {
+    if (checkingBrowserPick)
+      return false
     localError = ""
     if (failedBrowserPick && key in failedBrowserPick)
       failedBrowserPick = null
@@ -97,41 +102,58 @@ Panel {
   }
 
   function saveMany(values) {
-    if (prefs.busy)
+    if (saving)
       return false
-    var keys = Object.keys(values)
+    const keys = Object.keys(values)
     if (keys.length === 1)
       return save(keys[0], values[keys[0]])
     localError = ""
-    failedBrowserPick = null
     prefs.error = ""
     prefs.lastFailed = null
-    var changed = false
-    for (var i = 0; i < keys.length; i++) {
-      const key = keys[i]
-      if (!Prefs.valid(Schema.schema, key, values[key])) {
-        localError = Prefs.NOT_ALLOWED
-        return false
-      }
-      if (prefs.effectiveSettings[key] !== values[key])
-        changed = true
-    }
-    if (!changed)
-      return true
-
-    // Omarchy 4.5 writes the whole entry at once. Keep a refused pair for
-    // Retry, which merges it over the latest entry, including other edits.
-    var entry = Prefs.overlay(prefs.effectiveSettings, values)
-    delete entry.id
-    if (!moduleName || !Prefs.canSaveInline(bar) || !Schema.writeBrowserPick(bar, moduleName, entry)) {
-      failedBrowserPick = values
+    if (keys.length !== 2 || !Prefs.valid(Schema.schema, "youtubeAppId", values.youtubeAppId) || !Prefs.valid(Schema.schema, "youtubeMprisName", values.youtubeMprisName)) {
+      localError = Prefs.NOT_ALLOWED
       return false
     }
-    for (var j = 0; j < keys.length; j++)
-      prefs.setPending(keys[j], values[keys[j]])
-    prefs.pending = Prefs.settle(prefs.storedSettings, prefs.pending)
+
+    failedBrowserPick = values
+    if (!moduleName || !Prefs.canSaveInline(bar))
+      return false
+    // Process.running becomes true only after launch. Reserve the pick now
+    // so a second activation in the same event cannot overlap it.
+    checkingBrowserPick = true
+    const current = prefs.effectiveSettings
+    if (current.youtubeAppId !== values.youtubeAppId || current.youtubeMprisName !== values.youtubeMprisName) {
+      const entry = Prefs.overlay(current, values)
+      delete entry.id
+      if (!Schema.writeBrowserPick(bar, moduleName, entry)) {
+        checkingBrowserPick = false
+        return false
+      }
+      prefs.dropPending("youtubeAppId")
+      prefs.dropPending("youtubeMprisName")
+    }
+    // Even an unchanged entry can be an earlier, memory-only update.
+    browserCheck.command = Prefs.bounded(["bash", MediaService.pluginDir + "/bin/check-browser-pick", moduleName, values.youtubeAppId, values.youtubeMprisName], 3000)
+    browserCheck.running = true
     return true
   }
+
+  Process {
+    id: browserCheck
+    onExited: function (code, status) {
+      if (code === 0 && status === 0)
+        root.failedBrowserPick = null
+      root.checkingBrowserPick = false
+    }
+    // A launch failure can stop the process without emitting exited.
+    onRunningChanged: if (!running)
+      root.checkingBrowserPick = false
+    Component.onDestruction: {
+      if (running && processId > 1)
+        Quickshell.execDetached(Prefs.killGroupCommand(processId))
+    }
+  }
+
   function retrySave() {
     localError = ""
     if (prefs.canRetry)

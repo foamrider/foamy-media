@@ -60,7 +60,12 @@ launcher), then open **Settings → YouTube → Browser settings → Use an open
 window** and pick it. That sets the window app ID the plugin focuses and,
 when exactly one MPRIS player of that browser is running (start a video
 first), the MPRIS name it controls; otherwise set the MPRIS name under
-**Advanced**. While no app ID is set and no Vivaldi YouTube window (the
+**Advanced**. When the picker sets both fields, it saves them together and
+checks the stored entry. If Settings shows **Retry**, make sure Omarchy can
+read and write its shell configuration, then retry. If you restart the shell,
+open the picker and select the window again.
+
+While no app ID is set and no Vivaldi YouTube window (the
 default) is open, the list puts the window Omarchy names its YouTube web app
 first, marked "Omarchy's YouTube app" (the class comes from
 `omarchy-webapp-window-class`, asked when the list opens). The defaults stay
