@@ -123,7 +123,12 @@ function trackField(value, cap, limit) {
 
 function singleLineField(value, cap, max, trim) {
   var raw = typeof value === "string" ? value : ""
-  var text = raw.slice(0, metadataInputLimit)
+  var end = metadataInputLimit
+  // Complete a split surrogate pair so the kit recognizes a trailing skin
+  // tone or other cluster continuation when it drops the final character.
+  if (raw.length > end && raw.charCodeAt(end - 1) >= 0xd800 && raw.charCodeAt(end - 1) <= 0xdbff
+      && raw.charCodeAt(end) >= 0xdc00 && raw.charCodeAt(end) <= 0xdfff) end++
+  var text = raw.slice(0, end)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
   if (trim) text = text.trim()
   if (raw.length > metadataInputLimit) {

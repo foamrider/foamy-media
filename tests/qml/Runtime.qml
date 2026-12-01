@@ -1110,6 +1110,7 @@ ShellRoot {
         isPlaying: true,
         trackTitle: "\n".repeat(4092) + "🎵🎵x",
         trackArtist: "\n".repeat(4093) + "🎵🎵",
+        trackAlbum: "\n".repeat(4092) + "A👩🏽B",
         canSeek: false,
         shuffleSupported: false,
         // The leader's position tick re-reads through this signal.
@@ -1139,6 +1140,7 @@ ShellRoot {
       }, 10000, function () {
         eq(lead.trackTitle, "🎵…", "an oversized title ends in a single ellipsis")
         eq(lead.trackArtist, "🎵…", "an oversized artist preserves complete Unicode characters")
+        eq(lead.trackAlbum, "A…", "splitting a skin tone drops the whole trailing emoji")
         lead.toplevelModel = {
           values: [fakeYoutubeWindow]
         }
