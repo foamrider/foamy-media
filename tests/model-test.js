@@ -485,3 +485,13 @@ test("the position tick re-reads about once per pixel, within 1 s to 5 s", () =>
   assert.strictEqual(M.progressTickInterval(240, 0), 5000)
   assert.strictEqual(M.progressTickInterval(NaN, NaN), 5000)
 })
+
+
+test("oversized metadata is marked incomplete and cannot identify a YouTube window", () => {
+  const raw = "\n".repeat(32768) + "Hidden"
+  assert.equal(M.trackField(raw), "…")
+  const player = { dbusName: "org.mpris.MediaPlayer2.vivaldi", trackTitle: raw }
+  assert.equal(M.isYoutube(player, raw + " - YouTube"), false)
+  Object.defineProperty(player, "trackTitle", { get() { throw new Error("no window to match") } })
+  assert.equal(M.isYoutube(player, ""), false)
+})

@@ -44,6 +44,14 @@ Panel {
     moduleName: root.moduleName
     fields: Schema.schema
     settings: root.settings
+    onSaved: function (key, value) {
+      var next = root.browserRemaining[0]
+      if (!next || next.key !== key || next.value !== value)
+        return
+      root.browserRemaining = root.browserRemaining.slice(1)
+      if (root.browserRemaining.length)
+        root.saveNextBrowserKey()
+    }
   }
   // The settings dropdowns link to it, so a pick it refuses gives way at once.
   readonly property alias prefsQueue: prefs
@@ -88,7 +96,17 @@ Panel {
     settingsState.hide()
   }
 
+  // The failed key stays first until Retry succeeds. A new edit replaces
+  // that selection, just as it replaces the queue's previous retry.
+  property var browserRemaining: []
+  function saveNextBrowserKey() {
+    var next = browserRemaining[0]
+    return prefs.save(next.key, next.value)
+  }
   function save(key, value) {
+    if (prefs.busy && browserRemaining.length)
+      return false
+    browserRemaining = []
     localError = ""
     return prefs.save(key, value)
   }
@@ -96,7 +114,10 @@ Panel {
   // is checked before any is written, then the queue saves them in order,
   // each merged over the ones before.
   function saveMany(values) {
+    if (prefs.busy)
+      return false
     localError = ""
+    browserRemaining = []
     var keys = Object.keys(values)
     for (var i = 0; i < keys.length; i++) {
       if (!Prefs.valid(Schema.schema, keys[i], values[keys[i]])) {
@@ -104,9 +125,13 @@ Panel {
         return false
       }
     }
-    for (var j = 0; j < keys.length; j++)
-      prefs.save(keys[j], values[keys[j]])
-    return true
+    browserRemaining = keys.map(function (key) {
+      return {
+        key: key,
+        value: values[key]
+      }
+    })
+    return !keys.length || (saveNextBrowserKey() && !prefs.error)
   }
   function retrySave() {
     localError = ""

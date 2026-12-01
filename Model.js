@@ -36,10 +36,17 @@ function isYoutubePageUrl(value) {
   return host === "youtube.com" || host === "www.youtube.com"
 }
 
+// One fixed-size prefix bounds work even when controls collapse to one
+// space. Exact window matching rejects incomplete titles altogether.
+var metadataInputLimit = 4096
+
 function youtubeWindowTitleMatches(player, windowTitle) {
+  if (typeof windowTitle !== "string" || !windowTitle || windowTitle.length > metadataInputLimit) return false
+  var raw = player && player.trackTitle
+  if (typeof raw !== "string" || !raw || raw.length > metadataInputLimit) return false
   // Match canonically equivalent accents from browser titles and MPRIS metadata.
-  var title = String(player && player.trackTitle || "").trim().normalize("NFC")
-  var toplevelTitle = String(windowTitle || "").trim().normalize("NFC")
+  var title = raw.trim().normalize("NFC")
+  var toplevelTitle = windowTitle.trim().normalize("NFC")
   return title !== "" && toplevelTitle === title + " - YouTube"
 }
 
@@ -112,10 +119,21 @@ function capCodePoints(text, max) {
 // and anything past `limit` (`trackFieldLimit`) ends in "…" within that cap.
 function trackField(value, cap, limit) {
   var max = limit > 0 ? limit : trackFieldLimit
-  var text = String(value === undefined || value === null ? "" : value)
+  return singleLineField(value, cap, max, true)
+}
+
+function singleLineField(value, cap, max, trim) {
+  var raw = typeof value === "string" ? value : ""
+  var text = raw.slice(0, metadataInputLimit)
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-    .trim()
-  if (!text) return ""
+  if (trim) text = text.trim()
+  if (raw.length > metadataInputLimit) {
+    // The last character of the prefix may continue beyond the slice.
+    // Let the display cap drop its entire cluster before adding the ellipsis.
+    if (text.length <= max * 2)
+      max = Math.min(max, Math.max(1, Array.from(text).length))
+    text += "……"
+  }
   return typeof cap === "function" ? cap(text, 1, max) : capCodePoints(text, max)
 }
 
@@ -152,9 +170,7 @@ var tooltipArtistLimit = 60
 // character end: a letter keeps its marks, an emoji sequence or a flag goes
 // whole.
 function tooltipField(value, limit, cap) {
-  var text = String(value === undefined || value === null ? "" : value)
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-  return cap(text, 1, limit)
+  return singleLineField(value, cap, limit, false)
 }
 
 // Qt's AutoText test (Qt::mightBeRichText) looks only at the first `<` (and an

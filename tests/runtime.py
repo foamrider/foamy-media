@@ -45,6 +45,21 @@ esac
 """
 
 
+# Only the browser-pick scenario takes the CLI path. Fail its first key once
+# and record the two persisted JSON values for an independent readback.
+SAVE_BROWSER = r"""#!/bin/sh
+case "$1:$2:$3:$4:$6" in
+  bar:set:foamy.media:youtubeAppId:--json|bar:set:foamy.media:youtubeMprisName:--json) ;;
+  *) exit 1 ;;
+esac
+if [ ! -f "$FOAMY_OUT/attempt" ]; then
+  touch "$FOAMY_OUT/attempt"
+  exit 1
+fi
+printf '%s' "$5" > "$FOAMY_OUT/$4"
+"""
+
+
 def instance(run):
     """The shell's IPC instance id once its checks are done (FOAMY READY)."""
     if not run.wait_for_log("FOAMY READY", 120):
@@ -104,7 +119,7 @@ def run(host, lang):
         plugin=PLUGIN,
         language=lang,
         prefix=f"foamy-media-runtime-{host}-{lang}-",
-        fakebin={"omarchy-webapp-window-class": WINDOW_CLASS},
+        fakebin={"omarchy-webapp-window-class": WINDOW_CLASS, "omarchy": SAVE_BROWSER},
     )
     # The harness gives each run a private session bus: no live MPRIS player.
     # The shell holds after its checks until the IPC call is made; stop() ends it.

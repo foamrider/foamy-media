@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-media-helper`
 
-- `bin/aarch64/foamy-media-helper`: sha256 `7b340566574c0ff941d734e1e5a54de846b9fd6fa83c43391abe008b8cc7196a`
-- `bin/x86_64/foamy-media-helper`: sha256 `956a0593236c7183871b51ac1b4bdd848ae0bfca153e8a8684b803d269e10355`
-- `native/native.pin`: source `99a6294bb41e3ce969543796226fea8e0221dfb41c2077ba233ad37684d6aefe`, toolchain 1.99.1
+- `bin/aarch64/foamy-media-helper`: sha256 `15d5bc4270da54cce61dabe3cc549309d51afe7305eb45f1d7653a307c512807`
+- `bin/x86_64/foamy-media-helper`: sha256 `e736e65da71fea20c7384d43c8dbd49860a17463fa75a2bac8bb70cd50e45dc3`
+- `native/native.pin`: source `922e6a4b7cad722c0e91bd4475e21597abf67fe6fd5ced02e416a3f743f3eb5f`, toolchain 1.99.1
 
 ### Crates linked into `foamy-media-helper`
 

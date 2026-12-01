@@ -64,8 +64,9 @@
 //!    `SIGKILL` if the helper dies.
 //! 5. The cover goes to `${XDG_CACHE_HOME:-$HOME/.cache}/foamy-media/covers`
 //!    (created 0700, tightened to 0700 if wider, then checked to be this
-//!    user's private directory) as `<first 32 hex of sha256(cleaned bytes)>.png`,
-//!    written atomically, mode 0600, unless that file is already there (then
+//!    user's private directory). The name holds SHA-256 prefixes of both the
+//!    cleaned input and the generated PNG. The cover is
+//!    written atomically, mode 0600, unless a verified copy is already there (then
 //!    only its modification time is refreshed). The newest eight covers are
 //!    kept, the current one always; other names are never touched.
 //!

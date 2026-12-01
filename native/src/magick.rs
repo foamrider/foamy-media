@@ -37,7 +37,7 @@ const CPU_SECONDS: u64 = 20;
 const MEAN_OUTPUT: usize = 4096;
 /// A 640x640 PNG: 16-bit RGBA is 3.3 MB before deflate, which noise can't
 /// shrink.
-const COVER_OUTPUT: usize = 8 << 20;
+pub(crate) const COVER_OUTPUT: usize = 8 << 20;
 const HISTOGRAM_OUTPUT: usize = 64 << 10;
 /// `-colors 8` gives at most eight lines; anything past that is not ours.
 const MAX_SWATCHES: usize = 16;

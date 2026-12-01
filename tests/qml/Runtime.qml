@@ -701,6 +701,10 @@ ShellRoot {
       eq(first.settingsError, Prefs.NO_ENTRY, "youtubeMprisName: the queue refuses the save without a bar entry")
       eq(refusedMpris.field.text, refusedMpris.value, "youtubeMprisName: a refused save restores the saved text at once")
     }
+    eq(first.saveMany({
+      youtubeAppId: "chrome-youtube.com__-Refused",
+      youtubeMprisName: "chromium"
+    }), false, "the picker reports an immediate refusal")
     first.moduleName = "foamy.media"
     first.save("showArtist", false)
     eq(mockBar.saved.length, 1, "setting saved inline")
@@ -1470,6 +1474,46 @@ ShellRoot {
       eq(panel.youtubeAppIdHint, "", "no hint once an app ID is set")
       eq(rows(), omarchyId, "and no marked row")
       eq(Media.MediaService.youtubeAppIdHintAnswers, asked, "one answer per opening, none from a poll")
+      // This bar now has only the CLI fallback. A failed first key must
+      // leave the second alone and Retry must complete the same selection.
+      mockBar.shell = null
+      panel.saveMany({
+        youtubeAppId: "chrome-youtube.com__-Retry",
+        youtubeMprisName: "chromium"
+      })
+      wait.waitFor(function () {
+        return !panel.saving && panel.retryable
+      }, 5000, afterRefusal, "first browser save failed")
+    }
+    property FileView savedName: FileView {
+      path: Quickshell.env("FOAMY_OUT") + "/youtubeMprisName"
+      blockAllReads: true
+      printErrors: false
+    }
+    property FileView savedId: FileView {
+      path: Quickshell.env("FOAMY_OUT") + "/youtubeAppId"
+      blockAllReads: true
+      printErrors: false
+    }
+    function afterRefusal() {
+      savedName.reload()
+      eq(savedName.text(), "", "no second browser key was written after the first failed")
+      panel.retrySave()
+      wait.waitFor(function () {
+        return !panel.saving && !panel.retryable
+      }, 5000, afterRetry, "the selection retry completed")
+    }
+    function afterRetry() {
+      savedId.reload()
+      savedName.reload()
+      panel.closeSettings()
+      panel.settings = {
+        youtubeAppId: JSON.parse(savedId.text() || "null"),
+        youtubeMprisName: JSON.parse(savedName.text() || "null")
+      }
+      panel.openSettings()
+      eq(panel.settings.youtubeAppId, "chrome-youtube.com__-Retry", "reopened settings read the retried window")
+      eq(panel.settings.youtubeMprisName, "chromium", "reopened settings read the retried player")
       panel.close()
       panel.destroy()
       // tests/runtime.py's IPC checks expect no player on the leader.
