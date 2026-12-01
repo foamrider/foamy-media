@@ -46,6 +46,8 @@ Panel {
     moduleName: root.moduleName
     fields: Schema.schema
     settings: root.settings
+    onEffectiveSettingsChanged: if (root.awaitingBrowserReload)
+      Qt.callLater(root.writeReloadedPick)
   }
   // The settings dropdowns link to it, so a pick it refuses gives way at once.
   readonly property alias prefsQueue: prefs
@@ -101,7 +103,31 @@ Panel {
     return prefs.save(key, value)
   }
 
-  function saveMany(values) {
+  function writeBrowserPick(current, values) {
+    const entry = Prefs.overlay(current, values)
+    delete entry.id
+    if (!Schema.writeBrowserPick(bar, moduleName, entry))
+      return false
+    prefs.dropPending("youtubeAppId")
+    prefs.dropPending("youtubeMprisName")
+    return true
+  }
+
+  // reloadConfig acknowledges the request before the bar reflects the file.
+  // Merge once, from the live entry that replaced the optimistic selection.
+  property bool awaitingBrowserReload: false
+  function writeReloadedPick() {
+    if (!awaitingBrowserReload)
+      return
+    const values = failedBrowserPick
+    const current = prefs.effectiveSettings
+    if (current.youtubeAppId === values.youtubeAppId && current.youtubeMprisName === values.youtubeMprisName)
+      return
+    awaitingBrowserReload = false
+    writeBrowserPick(current, values)
+  }
+
+  function saveMany(values, retry) {
     if (saving)
       return false
     const keys = Object.keys(values)
@@ -122,25 +148,31 @@ Panel {
     // so a second activation in the same event cannot overlap it.
     checkingBrowserPick = true
     const current = prefs.effectiveSettings
-    if (current.youtubeAppId !== values.youtubeAppId || current.youtubeMprisName !== values.youtubeMprisName) {
-      const entry = Prefs.overlay(current, values)
-      delete entry.id
-      if (!Schema.writeBrowserPick(bar, moduleName, entry)) {
-        checkingBrowserPick = false
-        return false
-      }
-      prefs.dropPending("youtubeAppId")
-      prefs.dropPending("youtubeMprisName")
+    const unchanged = current.youtubeAppId === values.youtubeAppId && current.youtubeMprisName === values.youtubeMprisName
+    if (!unchanged && !writeBrowserPick(current, values)) {
+      checkingBrowserPick = false
+      return false
     }
-    // Even an unchanged entry can be an earlier, memory-only update.
-    browserCheck.command = Prefs.bounded(["bash", MediaService.pluginDir + "/bin/check-browser-pick", moduleName, values.youtubeAppId, values.youtubeMprisName], 3000)
+    const command = ["bash", MediaService.pluginDir + "/bin/check-browser-pick", moduleName, values.youtubeAppId, values.youtubeMprisName]
+    if (retry === true && unchanged)
+      command.push("--reload")
+    browserCheck.command = Prefs.bounded(command, 4000)
     browserCheck.running = true
     return true
   }
 
   Process {
     id: browserCheck
+    stdout: SplitParser {
+      onRead: function (line) {
+        if (line === "reloaded") {
+          root.awaitingBrowserReload = true
+          root.writeReloadedPick()
+        }
+      }
+    }
     onExited: function (code, status) {
+      root.awaitingBrowserReload = false
       if (code === 0 && status === 0)
         root.failedBrowserPick = null
       root.checkingBrowserPick = false
@@ -159,7 +191,7 @@ Panel {
     if (prefs.canRetry)
       prefs.retry()
     else if (failedBrowserPick)
-      saveMany(failedBrowserPick)
+      saveMany(failedBrowserPick, true)
   }
 
   readonly property var browserCandidates: editingSettings && browserSettingsOpen ? BrowserSetup.candidates(root.toplevelModel ? root.toplevelModel.values || [] : [], players, root.youtubeAppIdHint) : []

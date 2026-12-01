@@ -1108,8 +1108,8 @@ ShellRoot {
         dbusName: "org.mpris.MediaPlayer2.spotify",
         identity: "Spotify",
         isPlaying: true,
-        trackTitle: "T",
-        trackArtist: "A",
+        trackTitle: "\n".repeat(4092) + "🎵🎵x",
+        trackArtist: "\n".repeat(4093) + "🎵🎵",
         canSeek: false,
         shuffleSupported: false,
         // The leader's position tick re-reads through this signal.
@@ -1137,6 +1137,8 @@ ShellRoot {
       wait.waitFor(function () {
         return Media.MediaService.selectedSource === "spotify"
       }, 10000, function () {
+        eq(lead.trackTitle, "🎵…", "an oversized title ends in a single ellipsis")
+        eq(lead.trackArtist, "🎵…", "an oversized artist preserves complete Unicode characters")
         lead.toplevelModel = {
           values: [fakeYoutubeWindow]
         }
@@ -1491,8 +1493,36 @@ ShellRoot {
         youtubeMprisName: "chromium"
       })
     property int pairWrites: 0
+    property bool pluginEntry: false
+    function configWithEntry(entry) {
+      if (pluginEntry)
+        return {
+          version: 1,
+          plugins: [entry]
+        }
+      // The host gives the layout precedence over a top-level record.
+      return {
+        version: 1,
+        bar: {
+          layout: {
+            tray: [entry]
+          }
+        },
+        plugins: [originalEntry]
+      }
+    }
+    function storedEntry() {
+      const config = JSON.parse(storedConfig.text())
+      return pluginEntry ? config.plugins[0] : config.bar.layout.tray[0]
+    }
+    property IpcHandler configIpc: IpcHandler {
+      target: "shell"
+      function reloadConfig(): string {
+        hintSteps.storedConfig.reload()
+        return "ok"
+      }
+    }
     property QtObject browserHost: QtObject {
-      property bool writable: false
       property bool refuse: false
       function updateEntryInline(id, values) {
         const entry = Object.assign({
@@ -1503,36 +1533,31 @@ ShellRoot {
         hintSteps.panel.settings = entry
         if (values.youtubeAppId === hintSteps.pick.youtubeAppId && values.youtubeMprisName === hintSteps.pick.youtubeMprisName)
           hintSteps.pairWrites++
-        if (writable)
-          hintSteps.storedConfig.setText(JSON.stringify({
-            version: 1,
-            bar: {
-              layout: {
-                left: [entry]
-              }
-            }
-          }))
+        hintSteps.storedConfig.atomicWrites = true
+        hintSteps.storedConfig.setText(JSON.stringify(hintSteps.configWithEntry(entry)))
         return true
       }
     }
     property FileView storedConfig: FileView {
       path: Quickshell.env("HOME") + "/.config/omarchy/shell.json"
       blockWrites: true
+      printErrors: false
+      onLoaded: {
+        if (hintSteps.panel && hintSteps.pairWrites > 0)
+          hintSteps.panel.settings = hintSteps.storedEntry()
+      }
     }
     function afterLostWrite() {
       check(panel.retryable && panel.settingsError !== "", "an accepted write missing from disk keeps Retry")
       eq(pairWrites, 1, "one host write for the complete pick")
       // A valid file can also lag memory. Only one field matches the pick.
-      storedConfig.setText(JSON.stringify({
-        version: 1,
-        bar: {
-          layout: {
-            left: [Object.assign({}, originalEntry, {
-                youtubeAppId: pick.youtubeAppId
-              })]
-          }
-        }
-      }))
+      // An outside editor can update the existing fixture file in place while
+      // Omarchy cannot create a temporary file for its atomic replacement.
+      storedConfig.atomicWrites = false
+      storedConfig.setText(JSON.stringify(configWithEntry(Object.assign({}, originalEntry, {
+        youtubeAppId: pick.youtubeAppId,
+        maxLabelWidth: 310
+      }))))
       panel.closeSettings()
       panel.openSettings()
       panel.retrySave()
@@ -1542,29 +1567,58 @@ ShellRoot {
     }
     function afterUnchanged() {
       check(panel.retryable && panel.settingsError !== "", "matching memory alone cannot clear Retry")
-      eq(pairWrites, 1, "rechecking the optimistic entry causes no duplicate write")
-      // A repaired host reloads its durable config. Edit another setting
-      // before retrying, so the merge must use the refreshed entry.
-      panel.settings = JSON.parse(storedConfig.text()).bar.layout.left[0]
-      browserHost.writable = true
-      panel.save("maxLabelWidth", 310)
-      check(panel.retryable, "an unrelated edit and reopening preserve Retry")
+      eq(pairWrites, 2, "one write on the explicit retry that still fails")
+      // Only restore writes. The host still holds the optimistic selection.
+      eq(panel.settings.youtubeAppId, pick.youtubeAppId, "the host still holds the chosen window")
+      eq(panel.settings.youtubeMprisName, pick.youtubeMprisName, "the host still holds the chosen player")
+      changeAccess(true)
+    }
+    function changeAccess(writable) {
+      permissions.command = ["timeout", "2", "chmod", writable ? "700" : "500", Quickshell.env("HOME") + "/.config/omarchy"]
+      permissions.running = true
+    }
+    property Process permissions: Process {
+      onExited: function (code, status) {
+        check(code === 0 && status === 0, "changed access to the temporary config directory")
+        if (hintSteps.pairWrites === 0)
+          hintSteps.tryPluginEntry()
+        else
+          hintSteps.retryAfterRepair()
+      }
+    }
+    function retryAfterRepair() {
       panel.retrySave()
       wait.waitFor(function () {
         return !panel.saving
       }, 5000, afterRecovery, "the repaired host saves the pair")
     }
     function afterRecovery() {
-      eq(pairWrites, 2, "recovery writes the whole selection once")
+      eq(pairWrites, 3, "recovery writes the whole selection once")
       check(!panel.retryable && panel.settingsError === "", "verified Retry clears the error")
       panel.saveMany(pick)
       wait.waitFor(function () {
         return !panel.saving
       }, 5000, afterDuplicate, "selecting the stored pair again")
     }
+    function tryPluginEntry() {
+      panel.saveMany(pick)
+      wait.waitFor(function () {
+        return !panel.saving
+      }, 5000, afterLostWrite, "top-level plugin entry")
+    }
     function afterDuplicate() {
-      eq(pairWrites, 2, "choosing the stored pick causes no duplicate write")
+      eq(pairWrites, 3, "choosing the stored pick causes no duplicate write")
       check(!panel.retryable && panel.settingsError === "", "the stored pair still verifies")
+      eq(storedEntry().maxLabelWidth, 310, "the retry preserves the newer on-disk setting")
+      if (!pluginEntry) {
+        eq(JSON.parse(storedConfig.text()).plugins[0].youtubeMprisName, originalEntry.youtubeMprisName, "the top-level record stays untouched when the layout contains the widget")
+        pluginEntry = true
+        pairWrites = 0
+        storedConfig.setText(JSON.stringify(configWithEntry(originalEntry)))
+        panel.settings = originalEntry
+        changeAccess(false)
+        return
+      }
       panel.close()
       panel.destroy()
       // tests/runtime.py's IPC checks expect no player on the leader.

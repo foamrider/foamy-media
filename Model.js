@@ -130,7 +130,7 @@ function singleLineField(value, cap, max, trim) {
     // The last character of the prefix may continue beyond the slice.
     // Let the display cap drop its entire cluster before adding the ellipsis.
     if (text.length <= max * 2)
-      max = Math.min(max, Math.max(1, Array.from(text).length))
+      max = Math.min(max, Math.max(1, [...text].length))
     text += "……"
   }
   return typeof cap === "function" ? cap(text, 1, max) : capCodePoints(text, max)

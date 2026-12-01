@@ -106,13 +106,14 @@ def run(host, lang):
         prefix=f"foamy-media-runtime-{host}-{lang}-",
         fakebin={
             "omarchy-webapp-window-class": WINDOW_CLASS,
+            "omarchy-shell": '#!/bin/sh\nexec qs ipc -p "$FOAMY_TEST_SHELL" call -- "$@"\n',
             "omarchy": "#!/bin/sh\nexit 1\n",
             "omarchy-shell-config": 'CONFIG_FILE="$HOME/.config/omarchy/shell.json"\nsource_file() { echo "$CONFIG_FILE"; }\n',
         },
     )
     # The harness gives each run a private session bus: no live MPRIS player.
     # The shell holds after its checks until the IPC call is made; stop() ends it.
-    r.env.update(FOAMY_LANG=lang, FOAMY_HOLD_MS="120000")
+    r.env.update(FOAMY_LANG=lang, FOAMY_HOLD_MS="120000", FOAMY_TEST_SHELL=str(r.root))
     # The window-picker hint steps do not depend on the language (and one
     # of them waits out a 3 s deadline): they run in the English run only.
     hint = lang == "en"
@@ -121,6 +122,7 @@ def run(host, lang):
         config = Path(r.env["HOME"]) / ".config/omarchy/shell.json"
         config.parent.mkdir(parents=True, exist_ok=True)
         config.write_text("{invalid JSON")
+        config.parent.chmod(0o500)
     r.start()
     try:
         instance_id = instance(r)
@@ -129,6 +131,8 @@ def run(host, lang):
         answer = ipc(r, instance_id, "call", "foamy.media", "next") if hint else None
     finally:
         r.stop()
+        if hint:
+            config.parent.chmod(0o700)
     log = r.log
     result = next(
         (line.split("FOAMY RESULT ", 1)[1] for line in log.splitlines() if "FOAMY RESULT" in line), "no result"
@@ -142,7 +146,7 @@ def run(host, lang):
         failures.append("FOAMY FAIL the window-class output was read past its 512-byte bound")
     if hint:
         # Read after the shell stops, independently of its FileView cache.
-        if json.loads(config.read_text())["bar"]["layout"]["left"] != [
+        if json.loads(config.read_text()).get("plugins") != [
             {
                 "id": "foamy.media",
                 "youtubeAppId": "chrome-youtube.com__-Retry",
