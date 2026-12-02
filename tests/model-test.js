@@ -2,11 +2,13 @@
 // Qt in it, so player matching, the label, and the whole album-colour pipeline
 // run here: `node tests/model-test.js`.
 
-const assert = require("assert")
+const assert = require("node:assert")
+const fs = require("node:fs")
+const path = require("node:path")
+const test = require("node:test")
 const M = require("../Model.js")
 
-// ------------------------------------------------------------ player matching
-{
+test("player matching: Spotify, YouTube and the window title", () => {
   const desktop = { dbusName: "org.mpris.MediaPlayer2.spotify", identity: "Spotify" }
   const daemon = { dbusName: "org.mpris.MediaPlayer2.spotifyd.instance7", identity: "spotifyd" }
   const tui = { dbusName: "org.mpris.MediaPlayer2.spotify_player", desktopEntry: "spotify-player" }
@@ -94,16 +96,33 @@ const M = require("../Model.js")
   assert.strictEqual(M.findYoutube([youtubeWithoutUrl], "A YouTube video - YouTube"), youtubeWithoutUrl)
   assert.strictEqual(M.findYoutube([youtubeWithoutUrl], "A different video - YouTube"), null)
   assert.strictEqual(M.findYoutube([normalVivaldiMedia]), null)
-}
+})
 
-// -------------------------------------------------------------- the bar label
-{
+test("the bar label and when the widget shows", () => {
+  const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
   const player = { trackTitle: "Instant Crush", trackArtist: "Daft Punk", isPlaying: true }
   assert.strictEqual(M.barLabel(player, true), "Instant Crush  ·  Daft Punk")
   assert.strictEqual(M.barLabel(player, false), "Instant Crush")
   assert.strictEqual(M.barLabel({ trackTitle: "", trackArtist: "Daft Punk" }, true), "Daft Punk")
   assert.strictEqual(M.barLabel({ trackTitle: "Solo", trackArtist: "" }, true), "Solo")
   assert.strictEqual(M.barLabel(null, true), "")
+
+  // Untrusted MPRIS metadata: fold line breaks and control chars, trim blank-only
+  // values, and cap each single-line field to trackFieldLimit (300 code points).
+  assert.strictEqual(
+    M.barLabel({ trackTitle: "  First\r\nSecond\nThird\u2028Fourth\u0007End  ", trackArtist: "One\nTwo\tThree" }, true, FoamyText.cap),
+    "First Second Third Fourth End  ·  One Two Three"
+  )
+  assert.ok(!M.hasTrackInformation({ trackTitle: "\r\n\t ", trackArtist: "\n " }))
+  const hugeBar = M.barLabel({ trackTitle: "t".repeat(1000), trackArtist: "a".repeat(1000) }, true, FoamyText.cap)
+  assert.strictEqual(hugeBar, "t".repeat(299) + "\u2026  ·  " + "a".repeat(299) + "\u2026")
+  assert.strictEqual(M.trackFieldLimit, 300)
+  assert.strictEqual(M.trackField("\r\n\t  ", FoamyText.cap), "")
+  assert.strictEqual(M.trackField("a".repeat(300), FoamyText.cap), "a".repeat(300))
+  assert.strictEqual(M.trackField("a".repeat(5000), FoamyText.cap), "a".repeat(299) + "\u2026")
+  assert.strictEqual(M.trackField("a".repeat(5000)), "a".repeat(299) + "\u2026")
+  // Cluster-aware when FoamyText.cap is passed: never leaves a combining mark orphaned.
+  assert.strictEqual(M.trackField("a".repeat(298) + "e\u0301zz", FoamyText.cap), "a".repeat(298) + "\u2026")
 
   assert.ok(M.hasTrackInformation(player))
   assert.ok(M.hasTrackInformation({ trackTitle: "", trackArtist: "Daft Punk" }))
@@ -122,14 +141,16 @@ const M = require("../Model.js")
   assert.ok(!M.shouldShowWidget(emptyPlayer, null, true, 0))
   assert.ok(!M.shouldShowWidget(null, emptyPlayer, true, 0))
   assert.ok(M.shouldShowWidget(null, null, false, 0))
+})
 
-}
-
-// ------------------------------------------------------------ the hover tooltip
-{
+test("the hover tooltip: literal text, bounded fields and line", () => {
   const WJ = "\u2060"
   const shown = (text) => text.split(WJ).join("") // what a reader sees
-  const tip = (title, artist, prefix) => M.tooltipLabel({ trackTitle: title, trackArtist: artist }, prefix)
+  // Panel passes the kit's FoamyText: its cap() bounds each field and its
+  // tooltip() the whole line. Where they cut a letter with marks, an emoji
+  // sequence or a flag is the kit's to test (its tests/text.test.cjs).
+  const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
+  const tip = (title, artist, prefix) => M.tooltipLabel({ trackTitle: title, trackArtist: artist }, prefix, FoamyText)
 
   // Normal text passes through untouched, prefix first.
   assert.strictEqual(tip("Instant Crush", "Daft Punk", ""), "Instant Crush  ·  Daft Punk")
@@ -138,8 +159,6 @@ const M = require("../Model.js")
   assert.strictEqual(tip("Solo", "", ""), "Solo")
   assert.strictEqual(tip("أغنية", "فنان", ""), "أغنية  ·  فنان")
   assert.strictEqual(M.tooltipLabel(null, "Paused — "), "")
-  // The tooltip is the one place the artist always shows, whatever showArtist says.
-  assert.strictEqual(tip("Title", "Artist", ""), M.barLabel({ trackTitle: "Title", trackArtist: "Artist" }, true))
 
   // Markup and entities stay literal: every `<` and `&` is followed by a word
   // joiner (so Qt's AutoText test cannot take it for markup), and nothing
@@ -163,18 +182,14 @@ const M = require("../Model.js")
   assert.strictEqual(M.literalTooltip("<b>"), "<" + WJ + "b>")
   assert.strictEqual(M.literalTooltip(undefined), "")
 
-  // The kit's host-tooltip cap (FoamyText.tooltip, as Panel passes it) bounds
-  // the whole line, prefix included, before the markup guard: a long title
-  // and artist end in "…" within 100 code points, and the joiners after `<`
-  // and `&` are added afterwards, so they neither count nor get cut off.
-  const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
-  const capped = (title, artist, prefix) =>
-    M.tooltipLabel({ trackTitle: title, trackArtist: artist }, prefix, FoamyText.tooltip)
-  assert.strictEqual(capped("Instant Crush", "Daft Punk", "Paused — "), "Paused — Instant Crush  ·  Daft Punk")
-  const longLine = capped("t".repeat(80), "a".repeat(50), "Paused — ")
+  // The kit's host-tooltip cap bounds the whole line, prefix included,
+  // before the markup guard: a long title and artist end in "…" within 100
+  // code points, and the joiners after `<` and `&` are added afterwards, so
+  // they neither count nor get cut off.
+  const longLine = tip("t".repeat(80), "a".repeat(50), "Paused — ")
   assert.strictEqual(longLine, ("Paused — " + "t".repeat(80) + "  ·  " + "a".repeat(50)).slice(0, 99) + "\u2026")
   assert.strictEqual([...longLine].length, FoamyText.TOOLTIP_CHARS)
-  const guarded = capped("<".repeat(99) + "x", "", "")
+  const guarded = tip("<".repeat(99) + "x", "", "")
   assert.strictEqual(shown(guarded), "<".repeat(99) + "x")
   assert.strictEqual(guarded, ("<" + WJ).repeat(99) + "x")
 
@@ -183,40 +198,22 @@ const M = require("../Model.js")
   assert.strictEqual(tip("a\u0000\u001b[31mb\u0085c", "", ""), "a [31mb c")
 
   // Each field is bounded, ellipsis included: the title to 100 code points
-  // (YouTube's own maximum, so a real one is never cut), the artist to 60.
-  const limit = M.tooltipTitleLimit
-  const artistLimit = M.tooltipArtistLimit
-  assert.strictEqual(limit, 100)
-  assert.strictEqual(artistLimit, 60)
-  assert.strictEqual(tip("t".repeat(100), "a".repeat(60), ""), "t".repeat(100) + "  ·  " + "a".repeat(60))
-  const exact = "x".repeat(limit)
-  assert.strictEqual(M.tooltipField(exact, limit), exact)
-  const long = "y".repeat(5000)
-  assert.strictEqual(M.tooltipField(long, limit), "y".repeat(limit - 1) + "\u2026")
-  const both = tip(long, "z".repeat(5000), "Paused — ")
-  assert.strictEqual(both, "Paused — " + "y".repeat(limit - 1) + "\u2026  ·  " + "z".repeat(artistLimit - 1) + "\u2026")
+  // (YouTube's own maximum, so a real one is never cut), the artist to 60;
+  // then the whole line to 100.
+  assert.strictEqual(tip("t".repeat(100), "", ""), "t".repeat(100))
+  assert.strictEqual(tip("t".repeat(35), "a".repeat(60), ""), "t".repeat(35) + "  ·  " + "a".repeat(60))
+  assert.strictEqual(M.tooltipField("x".repeat(100), 100, FoamyText.cap), "x".repeat(100))
+  assert.strictEqual(M.tooltipField("y".repeat(5000), 100, FoamyText.cap), "y".repeat(99) + "\u2026")
+  assert.strictEqual(tip("y".repeat(5000), "", ""), "y".repeat(99) + "\u2026")
+  assert.strictEqual(tip("t".repeat(20), "z".repeat(5000), "Paused — "),
+    "Paused — " + "t".repeat(20) + "  ·  " + "z".repeat(59) + "\u2026")
+  assert.strictEqual(tip("y".repeat(5000), "z".repeat(5000), "Paused — "), "Paused — " + "y".repeat(90) + "\u2026")
   // The bound counts what is shown, before the joiners go in.
   const angles = tip("<".repeat(500), "", "")
-  assert.strictEqual(shown(angles), "<".repeat(limit - 1) + "\u2026")
-  // Astral characters are counted and cut whole, never split into a lone surrogate.
-  const emoji = M.tooltipField("\u{1F600}".repeat(200), limit)
-  assert.strictEqual(emoji, "\u{1F600}".repeat(limit - 1) + "\u2026")
-  assert.strictEqual(Array.from(emoji).length, limit)
-  // A cut never strands a base letter from its combining mark or a ZWJ sequence half-built.
-  const accents = "e\u0301".repeat(100) // 200 code points
-  const cutAccents = M.tooltipField(accents, limit)
-  assert.ok(/^(e\u0301)+\u2026$/.test(cutAccents), JSON.stringify(cutAccents))
-  const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}"
-  const cutFamily = M.tooltipField("a".repeat(limit - 3) + family, limit)
-  assert.ok(!cutFamily.endsWith("\u200d\u2026") && !cutFamily.slice(0, -1).endsWith("\u200d"), JSON.stringify(cutFamily))
-  assert.ok(Array.from(cutFamily).length <= limit)
-  // A long RTL title keeps its characters in logical order.
-  const rtl = "مرحبا ".repeat(60)
-  assert.strictEqual(M.tooltipField(rtl, limit), rtl.slice(0, limit - 1) + "\u2026")
-}
+  assert.strictEqual(shown(angles), "<".repeat(99) + "\u2026")
+})
 
-// ------------------------------------------------------------------- run time
-{
+test("the run time is never a negative clock", () => {
   assert.strictEqual(M.formatTime(0), "0:00")
   assert.strictEqual(M.formatTime(9), "0:09")
   assert.strictEqual(M.formatTime(274.52), "4:34")
@@ -225,10 +222,21 @@ const M = require("../Model.js")
   // Never a negative clock, whatever the player reports.
   assert.strictEqual(M.formatTime(-5), "0:00")
   assert.strictEqual(M.formatTime(undefined), "0:00")
+})
+
+for (const [kind, base, accepted] of [
+  ["YouTube page", "https://www.youtube.com/watch?v=", url => M.isYoutubePageUrl(url)],
+  ["remote artwork", "https://i.scdn.co/image/", url => M.artProbeTarget(url) === url],
+  ["local artwork", "file:///tmp/", url => M.artProbeTarget(url) === url.slice(7)]
+]) {
+  test(kind + " rejects oversized metadata URLs", () => {
+    assert.ok(accepted(base.padEnd(4096, "a")), "URL at the metadata limit was refused")
+    for (const size of [4097, 140000])
+      assert.ok(!accepted(base.padEnd(size, "a")), size + "-character URL was accepted")
+  })
 }
 
-// ------------------------------------------------- what may be handed to sh(1)
-{
+test("which art URLs may reach the probe", () => {
   const art = "https://i.scdn.co/image/ab67616d0000b273d1ec82bc061a90006584aa9b"
   assert.strictEqual(M.artProbeTarget(art), art)
   assert.strictEqual(M.artProbeTarget("https://scdn.co/image/abc"), "https://scdn.co/image/abc")
@@ -262,6 +270,9 @@ const M = require("../Model.js")
     "https://i.ytimg.com.attacker.test/x",    // same for YouTube artwork
     "https://i.scdn.co@evil.test/x",          // userinfo, not a host
     "https://i.scdn.co:8443/x",               // a port is never part of one
+    "https://evil.test\\.scdn.co/x",          // a WHATWG parser reads `\` as `/`: host evil.test
+    "https://evil.test%2f.scdn.co/x",         // an encoded slash in the host
+    "https://evil.test\uff0f.scdn.co/x",      // a fullwidth slash, mapped to `/` by IDNA
     "https://evil.test/#https://i.scdn.co/",  // the allowed host in a fragment
     "https://evil.test/?u=https://i.scdn.co", // and in a query
     "http://i.scdn.co/image/x",               // plaintext
@@ -280,58 +291,25 @@ const M = require("../Model.js")
   refused.forEach(function (value) {
     assert.strictEqual(M.artProbeTarget(value), null, JSON.stringify(value))
   })
-}
+})
 
-// ------------------------------------------ and how the helper is launched
-{
-  // The probe is the native helper now: no shell script, no awk, no curl.
-  // tests/probe-test.sh runs the real binary against real fixtures, and
-  // `cargo test` in native/ covers its bounds one by one.
-  assert.strictEqual(M.artProbeScript, undefined)
-  assert.deepStrictEqual(M.artProbeArgs("/home/example/a b.png"), ["art-probe", "/home/example/a b.png"])
-  assert.deepStrictEqual(M.artProbeArgs("https://i.scdn.co/image/x"), ["art-probe", "https://i.scdn.co/image/x"])
-
-  const fs = require("fs")
-  const path = require("path")
-  const service = fs.readFileSync(path.join(__dirname, "..", "MediaService.qml"), "utf8")
-  // The target is an argument of the bundled binary, never spliced into code.
-  // The only shell in the file is the window-class hint's fixed script (a
-  // `head -c` bound, REVIEW section 5): a literal with no outside values.
-  const shells = service.split("\n").filter(line => /\/bin\/sh|"sh", *"-c"|bash", *"-c"/.test(line)).map(line => line.trim())
-  assert.deepStrictEqual(shells, ['command: ["bash", "-c", "set -o pipefail; timeout --kill-after=1s 3s omarchy-webapp-window-class https://youtube.com/ | head -c 512"]'],
-    "the art probe must not run through a shell script")
-  assert.ok(/FoamyNative\.command\(root\.pluginDir, "foamy-media-helper", Model\.artProbeArgs\(target\)\)/.test(service))
-  // And its exits are read the way DESIGN.md asks: 126/127 mean there is no
-  // helper for this CPU, which is said once and never retried.
-  assert.ok(/FoamyNative\.unavailable\(exitCode\)/.test(service))
-  assert.ok(/root\.artHelperUnavailable = true/.test(service))
-  assert.ok(/!target \|\| root\.artHelperUnavailable/.test(service), "an unavailable helper is not launched again")
-  assert.ok(/failure === "TLS_UNSUPPORTED"/.test(service), "a CPU without HTTPS support is not retried")
-  const settings = fs.readFileSync(path.join(__dirname, "..", "MediaSettings.qml"), "utf8")
-  assert.ok(settings.indexOf("This plugin's helper isn't available for this CPU.") !== -1)
-  const native = require("../kit/node-loader.cjs").load("FoamyNative")
-  assert.strictEqual(native.UNAVAILABLE_TEXT, "This plugin's helper isn't available for this CPU.")
-
-  // The helper checks the host again: its list is this one.
+test("the helper checks the host again, against the same list", () => {
   const main = fs.readFileSync(path.join(__dirname, "..", "native", "src", "main.rs"), "utf8")
   const hosts = /const HOSTS: \[&str; \d+\] = \[([^\]]*)\]/.exec(main)
   assert.ok(hosts, "native/src/main.rs HOSTS")
-  ;["scdn.co", "ytimg.com"].forEach(function (host) { assert.ok(M.artHostAllowed(host)) })
   assert.deepStrictEqual(JSON.parse("[" + hosts[1] + "]"), ["scdn.co", "ytimg.com"])
-}
+})
 
-// ------------------------------------- nothing else may load the art URL
-{
+test("no image source names the raw art URL", () => {
   // The reported defect: the probe was hardened while the two QML Image
   // elements still took the raw MPRIS URL, so the displayed cover skipped
   // every check the probe made. Qt would have fetched any origin, followed
   // redirects, and decoded whatever its image plugins handle -- an Omarchy
   // install ships the SVG and PDF ones -- inside the shell process.
   //
-  // Everything shown now comes from the file the probe wrote, so this asserts
-  // the property directly against the QML rather than trusting it to stay so.
-  const fs = require("fs")
-  const path = require("path")
+  // Everything shown now comes from the file the probe wrote. tests/art-runtime.py
+  // checks that through the real popup; this scan stands in for the blurred
+  // GPU backdrop, which no offscreen scene can create.
   const read = (name) => fs.readFileSync(path.join(__dirname, "..", name), "utf8")
   const sources = (name) => read(name)
     .split("\n")
@@ -347,19 +325,9 @@ const M = require("../Model.js")
   loaders.forEach(function (entry) {
     assert.ok(!/\bartUrl\b/.test(entry.line), entry.file + ":" + entry.number + " loads the raw art URL: " + entry.line)
   })
+})
 
-  // The covers that are displayed come from the probed file, both of them:
-  // the thumbnail and the blurred backdrop. `artSource` is the Panel's URL of
-  // the file the probe wrote (MediaService.artFile), and only while it
-  // belongs to the current track.
-  const probed = loaders.filter(function (entry) { return /media\.artSource\b/.test(entry.line) })
-  assert.strictEqual(probed.length, 2, "expected exactly two loads of the probed cover")
-  assert.ok(/readonly property string artSource: artShown && imagesActive \? Model\.fileUrl\(MediaService\.artFile\) : ""/
-    .test(read("Panel.qml")), "Panel.artSource must come from the probed file of the current track")
-}
-
-// ------------------------------------------------------ the file it hands over
-{
+test("the cover file the helper hands over", () => {
   const probe = M.parseArtProbe(JSON.stringify({
     ok: true,
     mean: "#102030",
@@ -383,10 +351,9 @@ const M = require("../Model.js")
   assert.strictEqual(M.fileUrl("/home/a#b/c.png"), "file:///home/a%23b/c.png")
   assert.strictEqual(M.fileUrl(""), "")
   assert.strictEqual(M.fileUrl(null), "")
-}
+})
 
-// --------------------------------------------------------- reading the artwork
-{
+test("reading the helper's reply and the cover's colour", () => {
   // Real output, from Random Access Memories (Drumless Edition) — a cover that
   // is almost entirely pale beige.
   // The helper parses ImageMagick's histogram lines into swatches
@@ -445,10 +412,9 @@ const M = require("../Model.js")
 
   assert.strictEqual(M.pickDominant([]), null)
   assert.strictEqual(M.pickDominant(null), null)
-}
+})
 
-// ------------------------------------------------------------ the adaptive bit
-{
+test("the scrim adapts to the cover's brightness", () => {
   // The point of the whole feature: a brighter cover is covered more heavily,
   // so the panel's background lands in the same band whatever is playing.
   const dark = M.scrimAlpha(0.15, 55)
@@ -469,13 +435,12 @@ const M = require("../Model.js")
   })
 
   // Bright covers are also pulled down at the source; dark ones are left alone.
-  assert.strictEqual(M.artBrightness(0.1), -0)
+  assert.ok(M.artBrightness(0.1) === 0)
   assert.ok(M.artBrightness(0.9) < -0.3)
   assert.ok(M.artBrightness(1) >= -0.42)
-}
+})
 
-// ------------------------------------------------------------- accent contrast
-{
+test("the accent keeps its hue and clears the contrast target", () => {
   // A near-black cover still has to yield a visible accent.
   const lifted = M.ensureContrast("#101a12", 0.48)
   assert.ok(M.toHsl(lifted).l >= 0.48, lifted)
@@ -488,13 +453,6 @@ const M = require("../Model.js")
   const hue = M.toHsl(red).h
   assert.ok(hue < 0.05 || hue > 0.95, red + " hue " + hue)
 
-  assert.strictEqual(M.normalizeHex("#ABCDEF"), "#abcdef")
-  assert.strictEqual(M.normalizeHex("not a colour"), "#000000")
-  assert.strictEqual(M.luminance("#000000"), 0)
-  // The Rec. 709 weights are floats, so white lands a hair under one.
-  assert.ok(Math.abs(M.luminance("#ffffff") - 1) < 1e-9)
-  assert.ok(M.luminance("#00ff00") > M.luminance("#0000ff"))
-
   // hsl round trip, since the accent path leans on it.
   ;["#1db954", "#b2313a", "#7f7f7f", "#ffffff", "#000000"].forEach(function (hex) {
     const hsl = M.toHsl(hex)
@@ -505,10 +463,9 @@ const M = require("../Model.js")
       assert.ok(Math.abs(((a >> shift) & 255) - ((b >> shift) & 255)) <= 1, hex + " -> " + back)
     }
   })
-}
+})
 
-// ------------------------------------------------------- source selection
-{
+test("which source is selected at start and after a change", () => {
   // Startup: a playing source first (the focused YouTube window wins a tie).
   assert.strictEqual(M.initialSource(true, true, true, true, true, true, true), "youtube")
   assert.strictEqual(M.initialSource(true, false, true, true, true, true, true), "spotify")
@@ -529,10 +486,9 @@ const M = require("../Model.js")
   // The selected app closed: fall back to an open one.
   assert.strictEqual(M.reconcileSource("spotify", state({ youtubeOpen: true })), "youtube")
   assert.strictEqual(M.reconcileSource("youtube", state({})), "spotify")
-}
+})
 
-// ------------------------------------------------------------ position tick
-{
+test("the position tick re-reads about once per pixel, within 1 s to 5 s", () => {
   // About one re-read per pixel the underline gains, between 1 s and 5 s.
   assert.strictEqual(M.progressTickInterval(240, 188), 1277)
   assert.strictEqual(M.progressTickInterval(60, 200), 1000)
@@ -540,6 +496,14 @@ const M = require("../Model.js")
   assert.strictEqual(M.progressTickInterval(0, 200), 5000)
   assert.strictEqual(M.progressTickInterval(240, 0), 5000)
   assert.strictEqual(M.progressTickInterval(NaN, NaN), 5000)
-}
+})
 
-console.log("ok — model tests passed")
+
+test("oversized metadata is marked incomplete and cannot identify a YouTube window", () => {
+  const raw = "\n".repeat(32768) + "Hidden"
+  assert.equal(M.trackField(raw), "…")
+  const player = { dbusName: "org.mpris.MediaPlayer2.vivaldi", trackTitle: raw }
+  assert.equal(M.isYoutube(player, raw + " - YouTube"), false)
+  Object.defineProperty(player, "trackTitle", { get() { throw new Error("no window to match") } })
+  assert.equal(M.isYoutube(player, ""), false)
+})

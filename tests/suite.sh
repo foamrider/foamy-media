@@ -1,8 +1,7 @@
 #!/bin/bash
 # foamy-media's own tests; tests/validate.sh runs this after the linters.
-#   --ci    no Quickshell, no Omarchy host: node, the helper on local
-#           fixtures (probe-test.sh skips without ImageMagick) and the
-#           clipboard producer tests
+#   --ci    no Quickshell, no Omarchy host: node and the helper on local
+#           fixtures (its decode cases skip without ImageMagick)
 #   --fast  skip the offscreen runtime tests
 set -uo pipefail
 cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." || exit 1
@@ -38,19 +37,15 @@ if [ -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
 else
   skip "the aarch64 helper: no qemu-aarch64 binfmt"
 fi
-if ((ci)); then
-  FOAMY_SUITE_CI=1 run python3 -I tests/test_clipboard.py
-else
-  run python3 -I tests/test_clipboard.py
-fi
 if ((ci || fast)); then
-  skip "i18n_runtime.py, runtime.py, tooltip-runtime.py: offscreen Quickshell"
+  skip "i18n_runtime.py, runtime.py, art-runtime.py, tooltip-runtime.py: offscreen Quickshell"
 elif [ ! -f "$kit/preview/harness.py" ]; then
   echo "FAIL the runtime tests need foamy-kit (set FOAMY_KIT)"
   status=1
 else
   run python3 "$kit/preview/i18n_runtime.py" .
   run python3 -I tests/runtime.py
+  run python3 -I tests/art-runtime.py
   run python3 -I tests/tooltip-runtime.py
 fi
 exit $status

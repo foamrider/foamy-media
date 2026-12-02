@@ -16,14 +16,15 @@ function isSpotify(player) {
   return identity === "spotify" || identity === "spotifyd"
 }
 
-function metadataString(player, key) {
-  if (!player || !player.metadata) return ""
-  var value = player.metadata[key]
-  return value === undefined || value === null ? "" : String(value)
+// Bound MPRIS strings before matching, decoding, storing or passing them as argv.
+var metadataInputLimit = 4096
+
+function metadataUrl(value) {
+  return typeof value === "string" && value.length <= metadataInputLimit ? value : ""
 }
 
 function urlHost(value) {
-  var url = String(value || "")
+  var url = metadataUrl(value)
   if (url.indexOf("https://") !== 0 || artUnprintable(url)) return ""
 
   var authority = url.substring(8).split(/[/?#]/)[0]
@@ -36,10 +37,15 @@ function isYoutubePageUrl(value) {
   return host === "youtube.com" || host === "www.youtube.com"
 }
 
+// One fixed-size prefix bounds work even when controls collapse to one
+// space. Exact window matching rejects incomplete titles altogether.
 function youtubeWindowTitleMatches(player, windowTitle) {
+  if (typeof windowTitle !== "string" || !windowTitle || windowTitle.length > metadataInputLimit) return false
+  var raw = player && player.trackTitle
+  if (typeof raw !== "string" || !raw || raw.length > metadataInputLimit) return false
   // Match canonically equivalent accents from browser titles and MPRIS metadata.
-  var title = String(player && player.trackTitle || "").trim().normalize("NFC")
-  var toplevelTitle = String(windowTitle || "").trim().normalize("NFC")
+  var title = raw.trim().normalize("NFC")
+  var toplevelTitle = windowTitle.trim().normalize("NFC")
   return title !== "" && toplevelTitle === title + " - YouTube"
 }
 
@@ -52,8 +58,8 @@ function isYoutube(player, youtubeWindowTitle, browserName) {
   var dbusName = String(player.dbusName || "").toLowerCase()
   var prefix = "org.mpris.mediaplayer2." + String(browserName || "vivaldi").toLowerCase()
   if (dbusName !== prefix && dbusName.indexOf(prefix + ".") !== 0) return false
-  var pageUrl = metadataString(player, "xesam:url")
-  if (pageUrl !== "") return isYoutubePageUrl(pageUrl)
+  var pageUrl = player.metadata && player.metadata["xesam:url"]
+  if (pageUrl !== undefined && pageUrl !== null && pageUrl !== "") return isYoutubePageUrl(pageUrl)
   return youtubeWindowTitleMatches(player, youtubeWindowTitle)
 }
 
@@ -89,11 +95,57 @@ function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
   return findSource(players, "youtube", youtubeWindowTitle, stoppedState, browserName)
 }
 
-function barLabel(player, showArtist) {
+// Single-line cap for untrusted MPRIS title, artist and album text.
+var trackFieldLimit = 300
+
+function capCodePoints(text, max) {
+  var count = 0
+  var last = 0
+  for (var i = 0; i < text.length;) {
+    var code = text.charCodeAt(i)
+    var step = code >= 0xd800 && code <= 0xdbff && i + 1 < text.length
+      && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff ? 2 : 1
+    if (count === max) return text.slice(0, last) + "\u2026"
+    last = i
+    count++
+    i += step
+  }
+  return text
+}
+
+// One untrusted MPRIS metadata field for single-line labels and IPC status:
+// line breaks and control characters become spaces, outer blanks are trimmed,
+// and anything past `limit` (`trackFieldLimit`) ends in "…" within that cap.
+function trackField(value, cap, limit) {
+  var max = limit > 0 ? limit : trackFieldLimit
+  return singleLineField(value, cap, max, true)
+}
+
+function singleLineField(value, cap, max, trim) {
+  var raw = typeof value === "string" ? value : ""
+  var end = metadataInputLimit
+  // Complete a split surrogate pair so the kit recognizes a trailing skin
+  // tone or other cluster continuation when it drops the final character.
+  if (raw.length > end && raw.charCodeAt(end - 1) >= 0xd800 && raw.charCodeAt(end - 1) <= 0xdbff
+      && raw.charCodeAt(end) >= 0xdc00 && raw.charCodeAt(end) <= 0xdfff) end++
+  var text = raw.slice(0, end)
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+  if (trim) text = text.trim()
+  if (raw.length > metadataInputLimit) {
+    // The last character of the prefix may continue beyond the slice.
+    // Let the display cap drop its entire cluster before adding the ellipsis.
+    if (text.length <= max * 2)
+      max = Math.min(max, Math.max(1, [...text].length))
+    text += "……"
+  }
+  return typeof cap === "function" ? cap(text, 1, max) : capCodePoints(text, max)
+}
+
+function barLabel(player, showArtist, cap) {
   if (!player) return ""
 
-  var title = String(player.trackTitle || "")
-  var artist = String(player.trackArtist || "")
+  var title = trackField(player.trackTitle, cap)
+  var artist = trackField(player.trackArtist, cap)
 
   if (!title) return artist
   if (!showArtist || !artist) return title
@@ -115,45 +167,14 @@ function barLabel(player, showArtist) {
 var tooltipTitleLimit = 100
 var tooltipArtistLimit = 60
 
-// Characters that continue the one before them: combining marks, joiners,
-// variation selectors, emoji skin tones and tag sequences. A cut never lands
-// in front of one, so a letter keeps its accent and an emoji its modifier.
-function continuesCluster(code) {
-  return (code >= 0x0300 && code <= 0x036f) || (code >= 0x1ab0 && code <= 0x1aff)
-    || (code >= 0x1dc0 && code <= 0x1dff) || (code >= 0x20d0 && code <= 0x20ff)
-    || (code >= 0xfe00 && code <= 0xfe0f) || (code >= 0xfe20 && code <= 0xfe2f)
-    || code === 0x200c || code === 0x200d
-    || (code >= 0x1f3fb && code <= 0x1f3ff) || (code >= 0xe0020 && code <= 0xe007f)
-    || (code >= 0xe0100 && code <= 0xe01ef)
-}
-
 // One untrusted metadata field for the tooltip: line breaks and other control
 // characters become a space (a title cannot grow the tooltip into a column),
 // and anything longer than `limit` code points ends in an ellipsis within it.
-function tooltipField(value, limit) {
-  var text = String(value === undefined || value === null ? "" : value)
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
-  var max = limit > 1 ? Math.floor(limit) : tooltipTitleLimit
-  var points = []
-  for (var i = 0; i < text.length; i++) {
-    var code = text.charCodeAt(i)
-    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-      var low = text.charCodeAt(i + 1)
-      if (low >= 0xdc00 && low <= 0xdfff) {
-        points.push((code - 0xd800) * 0x400 + (low - 0xdc00) + 0x10000)
-        i++
-        continue
-      }
-    }
-    points.push(code)
-  }
-  if (points.length <= max) return text
-
-  var cut = max - 1
-  while (cut > 0 && (continuesCluster(points[cut]) || points[cut - 1] === 0x200d)) cut--
-  var kept = ""
-  for (var j = 0; j < cut; j++) kept += String.fromCodePoint(points[j])
-  return kept + "\u2026"
+// `cap` is the kit's FoamyText.cap, which cuts where a reader sees a
+// character end: a letter keeps its marks, an emoji sequence or a flag goes
+// whole.
+function tooltipField(value, limit, cap) {
+  return singleLineField(value, cap, limit, false)
 }
 
 // Qt's AutoText test (Qt::mightBeRichText) looks only at the first `<` (and an
@@ -166,17 +187,18 @@ function literalTooltip(text) {
 }
 
 // The hover text for a live player: `prefix` (the translated "Paused — ")
-// then title and artist, both bounded, made literal as a whole. `bound`
-// (Panel passes the kit's FoamyText.tooltip, the cap every plugin applies to
-// app text it hands the host tooltip) caps the whole line before the guard
-// is added, so the word joiners never count against it or get cut off.
-function tooltipLabel(player, prefix, bound) {
+// then title and artist, each bounded, made literal as a whole. `foamyText`
+// is the kit's FoamyText (Panel passes it): its cap() bounds each field, and
+// its tooltip(), the cap every plugin applies to app text it hands the host
+// tooltip, bounds the whole line, prefix included. The line is bounded
+// before the guard is added, so the word joiners never count against it or
+// get cut off.
+function tooltipLabel(player, prefix, foamyText) {
   if (!player) return ""
 
-  var title = tooltipField(player.trackTitle, tooltipTitleLimit)
-  var artist = tooltipField(player.trackArtist, tooltipArtistLimit)
-  var label = String(prefix || "") + (!title ? artist : !artist ? title : title + "  ·  " + artist)
-  return literalTooltip(typeof bound === "function" ? bound(label) : label)
+  var title = tooltipField(player.trackTitle, tooltipTitleLimit, foamyText.cap)
+  var artist = tooltipField(player.trackArtist, tooltipArtistLimit, foamyText.cap)
+  return literalTooltip(foamyText.tooltip(String(prefix || "") + (!title ? artist : !artist ? title : title + "  ·  " + artist)))
 }
 
 // An open web-app window is not itself a track. YouTube clears these fields
@@ -266,7 +288,7 @@ function artControlChars(value) {
 
 // What to hand the probe, or null when there is nothing worth probing.
 function artProbeTarget(artUrl) {
-  var url = String(artUrl || "")
+  var url = metadataUrl(artUrl)
   if (!url || artUnprintable(url)) return null
 
   if (url.indexOf("file://") === 0) {
@@ -286,10 +308,10 @@ function artProbeTarget(artUrl) {
 
   // The authority is everything before the first path, query or fragment.
   var authority = url.substring(8).split(/[/?#]/)[0]
-  if (!authority) return null
-  // Credentials and ports are never part of an album-art URL, and userinfo in
-  // particular is the oldest way to make a URL read as a host it is not.
-  if (authority.indexOf("@") !== -1 || authority.indexOf(":") !== -1) return null
+  // A cover host is a plain ASCII name. Anything else (userinfo, a port, a
+  // `\` or an encoded or fullwidth slash) can make another URL parser read
+  // the URL as a host other than the one checked here.
+  if (!/^[a-z0-9.-]+$/i.test(authority)) return null
   if (!artHostAllowed(authority.toLowerCase())) return null
 
   return url
@@ -556,7 +578,7 @@ function progressTickInterval(lengthSeconds, widthPixels) {
 if (typeof module !== "undefined") {
   module.exports = {
     isSpotify: isSpotify,
-    metadataString: metadataString,
+    metadataUrl: metadataUrl,
     urlHost: urlHost,
     isYoutubePageUrl: isYoutubePageUrl,
     youtubeWindowTitleMatches: youtubeWindowTitleMatches,
@@ -565,6 +587,8 @@ if (typeof module !== "undefined") {
     findSource: findSource,
     findSpotify: findSpotify,
     findYoutube: findYoutube,
+    trackFieldLimit: trackFieldLimit,
+    trackField: trackField,
     barLabel: barLabel,
     tooltipTitleLimit: tooltipTitleLimit,
     tooltipArtistLimit: tooltipArtistLimit,

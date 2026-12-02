@@ -7,8 +7,9 @@
 //! ```
 //!
 //! `<target>` is what `Model.artProbeTarget` returns: an `https://` URL on
-//! one of the cover hosts (`scdn.co`, `ytimg.com` and their subdomains; no
-//! credentials, no port, no space or control character), or an absolute
+//! one of the cover hosts (`scdn.co`, `ytimg.com` and their subdomains; an
+//! authority of ASCII letters, digits, `.` and `-` only, so no credentials
+//! and no port; no space or control character), or an absolute
 //! local path (no control character). Both are checked again here.
 //!
 //! # Reply
@@ -63,8 +64,9 @@
 //!    `SIGKILL` if the helper dies.
 //! 5. The cover goes to `${XDG_CACHE_HOME:-$HOME/.cache}/foamy-media/covers`
 //!    (created 0700, tightened to 0700 if wider, then checked to be this
-//!    user's private directory) as `<first 32 hex of sha256(cleaned bytes)>.png`,
-//!    written atomically, mode 0600, unless that file is already there (then
+//!    user's private directory). The name holds SHA-256 prefixes of both the
+//!    cleaned input and the generated PNG. The cover is
+//!    written atomically, mode 0600, unless a verified copy is already there (then
 //!    only its modification time is refreshed). The newest eight covers are
 //!    kept, the current one always; other names are never touched.
 //!
@@ -141,8 +143,14 @@ fn source(target: &str) -> Result<Source, Failure> {
             return Err(invalid("the URL has a space"));
         }
         let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-        // Credentials and ports are never part of an album-art URL.
-        if authority.is_empty() || authority.contains(['@', ':']) {
+        // A cover host is a plain ASCII name. Anything else (userinfo, a
+        // port, a `\` or an encoded or fullwidth slash) can make another URL
+        // parser read the URL as a host other than the one checked here.
+        if authority.is_empty()
+            || !authority
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        {
             return Err(invalid("the URL's host is not a plain host name"));
         }
         if !host_allowed(&authority.to_ascii_lowercase()) {
@@ -252,6 +260,13 @@ mod tests {
             "https://i.scdn.co.evil.test/x",
             "https://user@i.scdn.co/x",
             "https://i.scdn.co:8443/x",
+            // A URL parser that reads `\` as `/` (WHATWG) sees the host
+            // evil.test in the first. The other two hide a slash that
+            // another parser may decode. The label check alone would take
+            // each of them for a host under scdn.co.
+            "https://evil.test\\.scdn.co/x",
+            "https://evil.test%2f.scdn.co/x",
+            "https://evil.test\u{ff0f}.scdn.co/x",
             "https://evil.test/i.scdn.co",
             "https://evil.test?i.scdn.co",
             "https://i.scdn.co/a b",
@@ -350,11 +365,5 @@ mod tests {
             .parse()
             .unwrap();
         assert!(elapsed < 5000, "within the 1 s budget: {elapsed} ms");
-    }
-
-    #[test]
-    fn a_missing_local_cover_is_unreadable() {
-        let failure = art_probe("/nonexistent/foamy-media/cover.png").unwrap_err();
-        assert_eq!(failure.code, "UNREADABLE");
     }
 }

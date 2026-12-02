@@ -105,7 +105,7 @@
           "Bar foreground"
         ],
         "defaultValue": "Source color",
-        "description": "Color of the icon, progress underline, and popup controls. Source color is Spotify green or YouTube red; Album art takes the dominant color of the current artwork."
+        "description": "Color of the bar icon, progress underline, and bar equalizer. Source color is Spotify green or YouTube red; Album art takes the dominant color of the current artwork."
       },
       {
         "key": "artBackground",

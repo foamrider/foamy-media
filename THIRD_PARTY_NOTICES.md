@@ -12,9 +12,9 @@ How the lists are made:
 
 ## `foamy-media-helper`
 
-- `bin/aarch64/foamy-media-helper`: sha256 `4ccc22187b66baa7f7c22093a8be66b2c4179543d779060b99669f5cdf0577cd`
-- `bin/x86_64/foamy-media-helper`: sha256 `c7b49f7ad2ce21a5e769e331aa20e4b7cd62015c98348ca69d56593e23e5bb27`
-- `native/native.pin`: source `9c506c102e6982b94e7dd09b512bab151e9a64ae70d99e87a93fefffcbdbf1b0`, toolchain 1.99.1
+- `bin/aarch64/foamy-media-helper`: sha256 `15d5bc4270da54cce61dabe3cc549309d51afe7305eb45f1d7653a307c512807`
+- `bin/x86_64/foamy-media-helper`: sha256 `e736e65da71fea20c7384d43c8dbd49860a17463fa75a2bac8bb70cd50e45dc3`
+- `native/native.pin`: source `922e6a4b7cad722c0e91bd4475e21597abf67fe6fd5ced02e416a3f743f3eb5f`, toolchain 1.99.1
 
 ### Crates linked into `foamy-media-helper`
 
@@ -57,7 +57,7 @@ First-party crates (not third-party code, listed for completeness):
 
 | Crate | Version | Source | License | Arches | Notices |
 |---|---|---|---|---|---|
-| foamy-helper | 0.1.2 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N7](#n7) |
+| foamy-helper | 0.1.3 | `kit/rust/foamy-helper/` (foamy-kit, vendored) | MIT | both | [N7](#n7) |
 | foamy-media-helper | 0.1.0 | `native/` (this plugin) | MIT | both | `LICENSE` |
 
 ### Toolchain code linked into `foamy-media-helper`
@@ -426,7 +426,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### N7
 
-Shipped by: foamy-helper 0.1.2 (foamy-kit's LICENSE).
+Shipped by: foamy-helper 0.1.3 (foamy-kit's LICENSE).
 
 ```text
 MIT License

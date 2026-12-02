@@ -1,5 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
 import qs.Commons
@@ -44,7 +46,11 @@ Panel {
     moduleName: root.moduleName
     fields: Schema.schema
     settings: root.settings
+    onEffectiveSettingsChanged: if (root.awaitingBrowserReload)
+      Qt.callLater(root.writeReloadedPick)
   }
+  // The settings dropdowns link to it, so a pick it refuses gives way at once.
+  readonly property alias prefsQueue: prefs
   function preference(key) {
     return prefs.value(key)
   }
@@ -75,9 +81,11 @@ Panel {
   property bool browserSettingsOpen: false
   // Errors that are not a save (an invalid browser suggestion).
   property string localError: ""
-  readonly property bool saving: prefs.busy
-  readonly property string settingsError: localError !== "" ? localError : prefs.error
-  readonly property bool retryable: localError === "" && prefs.canRetry
+  property bool checkingBrowserPick: false
+  readonly property bool saving: prefs.busy || checkingBrowserPick
+  property var failedBrowserPick: null
+  readonly property string settingsError: localError || prefs.error || (failedBrowserPick && !checkingBrowserPick ? "Couldn't save the setting." : "")
+  readonly property bool retryable: localError === "" && !saving && (prefs.canRetry || failedBrowserPick !== null)
 
   function openSettings() {
     settingsState.show()
@@ -87,29 +95,103 @@ Panel {
   }
 
   function save(key, value) {
-    var values = {}
-    values[key] = value
-    saveMany(values)
-  }
-  // Several keys at once (the browser picker writes up to two): every value
-  // is checked before any is written, then the queue saves them in order,
-  // each merged over the ones before.
-  function saveMany(values) {
+    if (checkingBrowserPick)
+      return false
     localError = ""
-    var keys = Object.keys(values)
-    for (var i = 0; i < keys.length; i++) {
-      if (!Prefs.valid(Schema.schema, keys[i], values[keys[i]])) {
-        localError = "That value isn't allowed."
-        return false
-      }
-    }
-    for (var j = 0; j < keys.length; j++)
-      prefs.save(keys[j], values[keys[j]])
+    if (failedBrowserPick && key in failedBrowserPick)
+      failedBrowserPick = null
+    return prefs.save(key, value)
+  }
+
+  function writeBrowserPick(current, values) {
+    const entry = Prefs.overlay(current, values)
+    delete entry.id
+    if (!Schema.writeBrowserPick(bar, moduleName, entry))
+      return false
+    prefs.dropPending("youtubeAppId")
+    prefs.dropPending("youtubeMprisName")
     return true
   }
+
+  // reloadConfig acknowledges the request before the bar reflects the file.
+  // Merge once, from the live entry that replaced the optimistic selection.
+  property bool awaitingBrowserReload: false
+  function writeReloadedPick() {
+    if (!awaitingBrowserReload)
+      return
+    const values = failedBrowserPick
+    const current = prefs.effectiveSettings
+    if (current.youtubeAppId === values.youtubeAppId && current.youtubeMprisName === values.youtubeMprisName)
+      return
+    awaitingBrowserReload = false
+    writeBrowserPick(current, values)
+  }
+
+  function saveMany(values, retry) {
+    if (saving)
+      return false
+    const keys = Object.keys(values)
+    if (keys.length === 1)
+      return save(keys[0], values[keys[0]])
+    localError = ""
+    prefs.error = ""
+    prefs.lastFailed = null
+    if (keys.length !== 2 || !Prefs.valid(Schema.schema, "youtubeAppId", values.youtubeAppId) || !Prefs.valid(Schema.schema, "youtubeMprisName", values.youtubeMprisName)) {
+      localError = Prefs.NOT_ALLOWED
+      return false
+    }
+
+    failedBrowserPick = values
+    if (!moduleName || !Prefs.canSaveInline(bar))
+      return false
+    // Process.running becomes true only after launch. Reserve the pick now
+    // so a second activation in the same event cannot overlap it.
+    checkingBrowserPick = true
+    const current = prefs.effectiveSettings
+    const unchanged = current.youtubeAppId === values.youtubeAppId && current.youtubeMprisName === values.youtubeMprisName
+    if (!unchanged && !writeBrowserPick(current, values)) {
+      checkingBrowserPick = false
+      return false
+    }
+    const command = ["bash", MediaService.pluginDir + "/bin/check-browser-pick", moduleName, values.youtubeAppId, values.youtubeMprisName]
+    if (retry === true && unchanged)
+      command.push("--reload")
+    browserCheck.command = Prefs.bounded(command, 4000)
+    browserCheck.running = true
+    return true
+  }
+
+  Process {
+    id: browserCheck
+    stdout: SplitParser {
+      onRead: function (line) {
+        if (line === "reloaded") {
+          root.awaitingBrowserReload = true
+          root.writeReloadedPick()
+        }
+      }
+    }
+    onExited: function (code, status) {
+      root.awaitingBrowserReload = false
+      if (code === 0 && status === 0)
+        root.failedBrowserPick = null
+      root.checkingBrowserPick = false
+    }
+    // A launch failure can stop the process without emitting exited.
+    onRunningChanged: if (!running)
+      root.checkingBrowserPick = false
+    Component.onDestruction: {
+      if (running && processId > 1)
+        Quickshell.execDetached(Prefs.killGroupCommand(processId))
+    }
+  }
+
   function retrySave() {
     localError = ""
-    prefs.retry()
+    if (prefs.canRetry)
+      prefs.retry()
+    else if (failedBrowserPick)
+      saveMany(failedBrowserPick, true)
   }
 
   readonly property var browserCandidates: editingSettings && browserSettingsOpen ? BrowserSetup.candidates(root.toplevelModel ? root.toplevelModel.values || [] : [], players, root.youtubeAppIdHint) : []
@@ -186,16 +268,16 @@ Panel {
   readonly property bool live: player !== null && player !== undefined
   readonly property bool playing: live && player.isPlaying === true
 
-  readonly property string trackTitle: live ? String(player.trackTitle || "") : ""
-  readonly property string trackArtist: live ? String(player.trackArtist || "") : ""
-  readonly property string trackAlbum: live ? String(player.trackAlbum || "") : ""
-  readonly property string artUrl: live ? String(player.trackArtUrl || "") : ""
-  readonly property string label: Model.barLabel(player, showArtist)
+  readonly property string trackTitle: live ? Model.trackField(player.trackTitle, FoamyText.cap) : ""
+  readonly property string trackArtist: live ? Model.trackField(player.trackArtist, FoamyText.cap) : ""
+  readonly property string trackAlbum: live ? Model.trackField(player.trackAlbum, FoamyText.cap) : ""
+  readonly property string artUrl: live ? Model.metadataUrl(player.trackArtUrl) : ""
+  readonly property string label: Model.barLabel(player, showArtist, FoamyText.cap)
   // What hovering hands the host's tooltip: bounded, and literal whatever the
   // host's Text makes of markup (Model.tooltipLabel). Without a player it
   // says what the popup says: an open source (the YouTube window with no
   // matching player) has nothing playing, a closed one is not running.
-  readonly property string tooltipText: live ? Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText.tooltip) : Model.literalTooltip(sourceOpen ? FoamyI18n.t("Nothing playing") : FoamyI18n.t("%1 is not running", sourceName))
+  readonly property string tooltipText: live ? Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText) : Model.literalTooltip(sourceOpen ? FoamyI18n.t("Nothing playing") : FoamyI18n.t("%1 is not running", sourceName))
 
   readonly property real trackLength: live && player.lengthSupported ? Math.max(0, player.length) : 0
   // Quickshell extrapolates position between polls, so it can overshoot the
@@ -299,7 +381,12 @@ Panel {
   onArtUrlChanged: requestArt()
   Connections {
     target: member
+    // Only a new leader has work to do. A leading bar destroyed with its
+    // monitor gets here too, as its member leaves, and `root` is null by
+    // then; `member` is not, since it is the object that just changed.
     function onIsLeaderChanged() {
+      if (!member.isLeader)
+        return
       root.requestArt()
       root.reconcileSource()
     }

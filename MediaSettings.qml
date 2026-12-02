@@ -7,7 +7,9 @@ import "Preferences.js" as Schema
 // The settings page: controls, bar, panel and YouTube browser settings on
 // the foamy settings skeleton. Reads and saves through `media` (the Panel or
 // the preview mock): media.settings, media.save(key, value),
-// media.saveMany(values), media.saving, media.settingsError, media.retryable.
+// media.saveMany(values), media.saving, media.settingsError, media.retryable,
+// and media.prefsQueue, the FoamyPrefsQueue the dropdowns link to (the
+// preview has none).
 FoamySettingsPage {
   id: page
 
@@ -53,6 +55,8 @@ FoamySettingsPage {
           label: FoamyI18n.t(option)
         }
       })
+      queue: page.media.prefsQueue || null
+      queueKey: "scrollAction"
       onChanged: function (next) {
         page.media.save("scrollAction", next)
       }
@@ -98,7 +102,7 @@ FoamySettingsPage {
       width: parent.width
       compact: true
       label: page.label("accent")
-      description: FoamyI18n.t("Colors the icon, progress line and controls.")
+      description: FoamyI18n.t("Colors the bar icon, progress line and equalizer.")
       value: page.value("accent")
       options: Prefs.field(Schema.schema, "accent").options.map(function (option) {
         return {
@@ -106,6 +110,8 @@ FoamySettingsPage {
           label: FoamyI18n.t(option)
         }
       })
+      queue: page.media.prefsQueue || null
+      queueKey: "accent"
       onChanged: function (next) {
         page.media.save("accent", next)
       }
@@ -216,7 +222,16 @@ FoamySettingsPage {
     stepSize: spec.step || 1
     enabled: !page.saving
     onCommitted: function (next) {
-      page.media.save(numberRow.key, next)
+      if (page.media.save(numberRow.key, next) === false)
+        numberRow.saveFailed()
+    }
+    Connections {
+      target: page.media.prefsQueue || null
+      ignoreUnknownSignals: true
+      function onFailed(failedKey) {
+        if (failedKey === numberRow.key)
+          numberRow.saveFailed()
+      }
     }
   }
 
@@ -233,7 +248,16 @@ FoamySettingsPage {
     }
     enabled: !page.saving
     onCommitted: function (next) {
-      page.media.save(textRow.key, next)
+      if (page.media.save(textRow.key, next) === false)
+        textRow.saveFailed()
+    }
+    Connections {
+      target: page.media.prefsQueue || null
+      ignoreUnknownSignals: true
+      function onFailed(failedKey) {
+        if (failedKey === textRow.key)
+          textRow.saveFailed()
+      }
     }
   }
 }

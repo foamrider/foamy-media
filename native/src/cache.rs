@@ -1,5 +1,5 @@
 //! The covers the panel may display: `${XDG_CACHE_HOME:-$HOME/.cache}/
-//! foamy-media/covers/<stamp>.png`, named for the cleaned bytes (not the
+//! foamy-media/covers/<input>-<output>.png`, named for the cleaned bytes and PNG (not the
 //! URL: a player that rewrites one `file://` path for every track still
 //! gets a new cover, and a new cover is a new path, which is what lets the
 //! panel cross-fade rather than reload in place).
@@ -8,11 +8,12 @@ use std::cmp::Reverse;
 use std::fs::{self, DirBuilder, File};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use foamy_helper::Failure;
 use foamy_helper::hash::sha256_hex;
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{CWD, Mode, OFlags, RenameFlags, renameat_with};
 
 /// How many covers stay on disk.
 pub const KEEP: usize = 8;
@@ -69,38 +70,88 @@ fn prepare(dir: &Path) -> Result<(), Failure> {
     foamy_helper::fs::ensure_private_dir(dir).map_err(|error| failed("can't use", dir, error))
 }
 
-/// `<first 32 hex digits of sha256(data)>.png`.
-pub fn name(data: &[u8]) -> String {
-    format!("{}.png", &sha256_hex(data)[..32])
+// Input and output stamps distinguish cache hits from later replacements.
+// Older input-only names lack this evidence and are left untouched.
+fn cover_stamps(name: &str) -> Option<(&str, &str)> {
+    let (input, output) = name.strip_suffix(".png")?.split_once('-')?;
+    let stamp =
+        |s: &str| s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    (stamp(input) && stamp(output)).then_some((input, output))
 }
 
-fn is_cover_name(name: &str) -> bool {
-    name.len() == 36
-        && name.ends_with(".png")
-        && name[..32]
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+// A private, exclusively created location on the cache filesystem. If a
+// concurrent replacement has to be preserved here, the directory stays.
+struct Staging(PathBuf);
+
+impl Staging {
+    fn new(dir: &Path) -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        for _ in 0..64 {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!(".cover-{}-{n}", std::process::id()));
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
 }
 
-/// The cover for `data` in `dir`: `encode()` written atomically (mode 0600)
-/// unless a regular file of that name is already there, which then only
-/// gets a new modification time so pruning counts it as the newest.
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+fn verified(path: &Path, output: &str) -> Option<File> {
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = File::from(rustix::fs::open(path, flags, Mode::empty()).ok()?);
+    let meta = file.metadata().ok()?;
+    if !meta.is_file()
+        || meta.len() > crate::magick::COVER_OUTPUT as u64
+        || meta.uid() != rustix::process::getuid().as_raw()
+    {
+        return None;
+    }
+    let bytes = foamy_helper::io::read_limited(&file, crate::magick::COVER_OUTPUT as u64).ok()?;
+    sha256_hex(&bytes).starts_with(output).then_some(file)
+}
+
 pub fn store(
     dir: &Path,
     data: &[u8],
     encode: impl FnOnce() -> Result<Vec<u8>, Failure>,
 ) -> Result<PathBuf, Failure> {
-    let path = dir.join(name(data));
-    if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        if let Ok(fd) = rustix::fs::open(&path, flags, Mode::empty()) {
-            let _ = File::from(fd).set_modified(SystemTime::now());
+    let input = &sha256_hex(data)[..32];
+    for entry in fs::read_dir(dir).map_err(|e| failed("can't list", dir, e))? {
+        let entry = entry.map_err(|e| failed("can't list", dir, e))?;
+        let name = entry.file_name();
+        if let Some((source, output)) = name.to_str().and_then(cover_stamps)
+            && source == input
+            && let Some(file) = verified(&entry.path(), output)
+        {
+            let _ = file.set_modified(SystemTime::now());
+            return Ok(entry.path());
         }
-        return Ok(path);
     }
     let png = encode()?;
-    foamy_helper::fs::write_atomic(&path, &png, 0o600)
-        .map_err(|error| failed("can't write", &path, error))?;
+    let output = &sha256_hex(&png)[..32];
+    let path = dir.join(format!("{input}-{output}.png"));
+    let stage = Staging::new(dir).map_err(|e| failed("can't stage", dir, e))?;
+    let temp = stage.0.join("cover");
+    foamy_helper::fs::write_atomic(&temp, &png, 0o600)
+        .map_err(|e| failed("can't write", &path, e))?;
+    // Publish once. An existing name may be another writer's identical PNG
+    // or a user replacement. Never overwrite either.
+    let published = renameat_with(CWD, &temp, CWD, &path, RenameFlags::NOREPLACE);
+    if let Err(e) = published {
+        let _ = fs::remove_file(&temp);
+        if e != rustix::io::Errno::EXIST || verified(&path, output).is_none() {
+            return Err(failed("can't publish", &path, e));
+        }
+    }
     Ok(path)
 }
 
@@ -113,7 +164,7 @@ pub fn prune(dir: &Path, current: &Path, keep: usize) {
     };
     let mut covers: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_str().is_some_and(is_cover_name))
+        .filter(|entry| entry.file_name().to_str().and_then(cover_stamps).is_some())
         .filter_map(|entry| {
             let meta = entry.metadata().ok()?;
             let modified = meta.modified().ok()?;
@@ -122,15 +173,39 @@ pub fn prune(dir: &Path, current: &Path, keep: usize) {
         .filter(|(_, path)| path != current)
         .collect();
     covers.sort_by_key(|(modified, _)| Reverse(*modified));
-    for (_, stale) in covers.into_iter().skip(keep.saturating_sub(1)) {
-        let _ = fs::remove_file(stale);
+    for (modified, stale) in covers.into_iter().skip(keep.saturating_sub(1)) {
+        let Some((_, output)) = stale
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(cover_stamps)
+        else {
+            continue;
+        };
+        if verified(&stale, output).is_none() {
+            continue;
+        }
+        let Ok(stage) = Staging::new(dir) else {
+            continue;
+        };
+        let held = stage.0.join(stale.file_name().unwrap_or_default());
+        if renameat_with(CWD, &stale, CWD, &held, RenameFlags::NOREPLACE).is_err() {
+            continue;
+        }
+        // Verify the actual file claimed by rename. A replacement between
+        // listing and claiming is restored without overwriting a newer file.
+        if verified(&held, output).and_then(|file| file.metadata().ok()?.modified().ok())
+            == Some(modified)
+        {
+            let _ = fs::remove_file(held);
+        } else {
+            let _ = renameat_with(CWD, &held, CWD, &stale, RenameFlags::NOREPLACE);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
 
     struct TempDir(PathBuf);
@@ -191,26 +266,20 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         prepare(&dir).unwrap();
         assert_eq!(mode(&dir), 0o700);
-        // A symlink in its place is refused, not followed.
+        // A symlink in its place is refused because it is a symlink: its
+        // target is private, so only the link itself can be the reason.
         let link = temp.0.join("link");
         std::os::unix::fs::symlink(&dir, &link).unwrap();
         assert_eq!(prepare(&link).unwrap_err().code, "CACHE_FAILED");
-    }
-
-    #[test]
-    fn covers_are_named_for_their_bytes() {
-        // sha256("abc") = ba7816bf8f01cfea414140de5dae2223b00361a3...
-        assert_eq!(name(b"abc"), "ba7816bf8f01cfea414140de5dae2223.png");
-        assert!(is_cover_name(&name(b"abc")));
-        for bad in [
-            "ba7816bf8f01cfea414140de5dae2223.jpg",
-            "BA7816BF8F01CFEA414140DE5DAE2223.png",
-            "ba7816bf8f01cfea414140de5dae222.png",
-            "ba7816bf8f01cfea414140de5dae2223.png.new",
-            "notes.png",
-        ] {
-            assert!(!is_cover_name(bad), "{bad}");
-        }
+        // With a wider target the link is still refused, and the target is
+        // not tightened through it.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(prepare(&link).unwrap_err().code, "CACHE_FAILED");
+        assert_eq!(
+            mode(&dir),
+            0o755,
+            "prepare changed the mode through a symlink"
+        );
     }
 
     #[test]
@@ -233,13 +302,42 @@ mod tests {
     }
 
     #[test]
+    fn a_symlink_in_place_of_a_cover_is_never_returned() {
+        // A link at a cover's name must not reach the panel as the cover:
+        // the panel would decode whatever file it points to.
+        let temp = TempDir::new();
+        let elsewhere = temp.0.join("elsewhere.svg");
+        fs::write(&elsewhere, b"<svg/>").unwrap();
+        let path = store(&temp.0, b"cover", || Ok(b"png".to_vec())).unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
+        let failure = store(&temp.0, b"cover", || Ok(b"png".to_vec())).unwrap_err();
+        assert_eq!(failure.code, "CACHE_FAILED");
+        assert_eq!(fs::read(&elsewhere).unwrap(), b"<svg/>");
+    }
+
+    #[test]
+    fn modified_covers_are_preserved_and_not_reused() {
+        let temp = TempDir::new();
+        let edited = store(&temp.0, b"original", || Ok(b"generated".to_vec())).unwrap();
+        fs::write(&edited, b"my replacement").unwrap();
+        let current = store(&temp.0, b"current", || Ok(b"current png".to_vec())).unwrap();
+        prune(&temp.0, &current, 1);
+        assert_eq!(fs::read(&edited).unwrap(), b"my replacement");
+        assert!(store(&temp.0, b"original", || Ok(b"generated".to_vec())).is_err());
+        assert_eq!(fs::read(&edited).unwrap(), b"my replacement");
+    }
+
+    #[test]
     fn pruning_keeps_the_newest_and_the_current_cover() {
         let temp = TempDir::new();
         let now = SystemTime::now();
         let mut paths = Vec::new();
         for index in 0..12u64 {
-            let path = temp.0.join(name(&index.to_be_bytes()));
-            fs::write(&path, b"x").unwrap();
+            let path = store(&temp.0, &index.to_be_bytes(), || {
+                Ok(index.to_be_bytes().to_vec())
+            })
+            .unwrap();
             // Index 0 is the newest.
             File::options()
                 .write(true)
@@ -249,6 +347,10 @@ mod tests {
                 .unwrap();
             paths.push(path);
         }
+        let legacy = temp
+            .0
+            .join(format!("{}.png", &sha256_hex(b"older cover")[..32]));
+        fs::write(&legacy, b"replacement in the old cache").unwrap();
         let foreign = temp.0.join("keep-me.png");
         fs::write(&foreign, b"x").unwrap();
         // The current cover is the oldest one (a reuse whose touch failed).
@@ -259,6 +361,10 @@ mod tests {
             .map(|index| index < KEEP - 1 || index == 11)
             .collect();
         assert_eq!(left, expected);
+        assert!(
+            legacy.exists(),
+            "a legacy cache file with no output stamp was removed"
+        );
         assert!(
             foreign.exists(),
             "a name the probe doesn't write was removed"

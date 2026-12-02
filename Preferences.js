@@ -63,7 +63,7 @@ var fields = [
       "Bar foreground"
     ],
     "defaultValue": "Source color",
-    "description": "Color of the icon, progress underline, and popup controls. Source color is Spotify green or YouTube red; Album art takes the dominant color of the current artwork."
+    "description": "Color of the bar icon, progress underline, and bar equalizer. Source color is Spotify green or YouTube red; Album art takes the dominant color of the current artwork."
   },
   {
     "key": "artBackground",
@@ -170,10 +170,20 @@ var schema = fields.map(function(field) {
   return out
 })
 
+// The 4.5 host accepts an entire entry. Panel verifies its asynchronous write.
+function writeBrowserPick(bar, moduleName, entry) {
+  try {
+    return bar.shell.updateEntryInline(moduleName, entry) === true
+  } catch (error) {
+    console.warn("foamy.media: saving the browser selection failed", error)
+    return false
+  }
+}
+
 function clickAction(button, leftClick) {
   if (button === "middle") return "next"
   if (button !== "left" && button !== "right") return "none"
   return (button === "left") === (leftClick !== "Play/pause") ? "panel" : "playPause"
 }
 if (typeof module !== "undefined") module.exports = {labels: labels, units: units, fields: fields, schema: schema,
-  constraints: constraints, clickAction: clickAction}
+  constraints: constraints, writeBrowserPick: writeBrowserPick, clickAction: clickAction}

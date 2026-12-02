@@ -73,14 +73,13 @@ PanelKeyCatcher {
       if (view.media.opened)
         view.resetView()
     }
+    // When Settings hides, FoamyPopup gives the keys back to this view.
     function onEditingSettingsChanged() {
       if (view.editing)
         Qt.callLater(function () {
           settingsPage.resetScroll()
           settingsPage.focusBack()
         })
-      else
-        view.forceActiveFocus()
     }
   }
 
@@ -187,6 +186,9 @@ PanelKeyCatcher {
   }
 
   onMoveRequested: function (dx, dy) {
+    // Any arrow key gives the keys' cursor look (FoamyCursor.byKeys), also
+    // one that stops at an edge and leaves the index where the pointer put it.
+    cursor.byKeys = true
     if (!cursor.active) {
       place(stops.indexOf("playPause") >= 0 ? "playPause" : stops[0])
       return
@@ -248,6 +250,7 @@ PanelKeyCatcher {
         title: view.media.sourceName
         meta: !view.media.sourceOpen && !view.media.live ? FoamyI18n.t("Not running") : !view.media.live ? FoamyI18n.t("Nothing playing") : FoamyI18n.t(view.media.playing ? "Playing" : "Paused")
         settingsHasCursor: view.hasCursor("settings")
+        cursorByKeys: cursor.byKeys
         onSettingsClicked: view.media.openSettings()
         onSettingsHovered: function (hovered) {
           if (hovered)
@@ -334,6 +337,7 @@ PanelKeyCatcher {
               text: view.media.trackArtist
               textFormat: Text.PlainText
               horizontalAlignment: Text.AlignLeft
+              maximumLineCount: 1
               elide: Text.ElideRight
               color: FoamyPalette.text
               font.family: FoamyStyle.fontFamily
@@ -345,6 +349,7 @@ PanelKeyCatcher {
               text: view.media.trackAlbum
               textFormat: Text.PlainText
               horizontalAlignment: Text.AlignLeft
+              maximumLineCount: 1
               elide: Text.ElideRight
               color: FoamyPalette.secondaryText
               font.family: FoamyStyle.fontFamily
@@ -447,13 +452,14 @@ PanelKeyCatcher {
           }
           MediaControl {
             key: "playPause"
+            accentFilled: enabled && (hasCursor || hovered || (activeFocus && focusable))
             width: Style.space(48)
             height: width
             radius: FoamyStyle.pillRadius(width)
             glyph: view.media.playing ? "pause" : "play"
             iconSize: FoamyStyle.headerIconSize
-            foreground: Commons.Color.popups.background
-            color: hasCursor || hovered ? Commons.Color.accent : FoamyPalette.text
+            foreground: accentFilled ? FoamyPalette.accentInk : FoamyPalette.background
+            color: accentFilled ? Commons.Color.accent : FoamyPalette.text
             tooltipText: FoamyI18n.t(view.media.playing ? "Pause" : "Play")
             enabled: view.media.live === true
             onClicked: view.media.playPause()
@@ -539,12 +545,16 @@ PanelKeyCatcher {
           height: 1
           color: FoamyPalette.divider
         }
+        // The source tabs: a tab list for screen readers. FoamyTabs can't
+        // draw the brand glyph or the equalizer, so the row is built here;
+        // each tab is one stop of the panel cursor.
         Row {
           anchors.left: parent.left
           anchors.leftMargin: FoamyStyle.gapLarge
           anchors.verticalCenter: parent.verticalCenter
           anchors.verticalCenterOffset: FoamyStyle.gapTiny
           spacing: FoamyStyle.gapSmall
+          Accessible.role: Accessible.PageTabList
           SourceTab {
             kind: "spotify"
             visible: view.spotifyTabShown
@@ -571,6 +581,7 @@ PanelKeyCatcher {
           iconName: "external-link"
           foreground: FoamyPalette.secondaryText
           hasCursor: view.hasCursor("launch")
+          cursorByKeys: cursor.byKeys
           tooltipText: FoamyI18n.t(view.launchShows ? "Show %1" : "Start %1", view.media.sourceName)
           onHoveredChanged: if (hovered)
             view.hover("launch")
@@ -700,14 +711,22 @@ PanelKeyCatcher {
     property string key: ""
     property string glyph: ""
     property bool toggledOn: false
+    property bool accentFilled: toggledOn && enabled
     anchors.verticalCenter: parent ? parent.verticalCenter : undefined
     width: Style.space(36)
     height: Style.space(36)
     iconName: ""
     iconSize: FoamyStyle.iconSize + Style.space(3)
     hasCursor: view.hasCursor(key)
-    foreground: toggledOn && enabled ? Commons.Color.popups.background : FoamyPalette.secondaryText
-    color: toggledOn && enabled ? Commons.Color.accent : (hasCursor || hovered) && enabled ? FoamyPalette.hoverFill : "transparent"
+    cursorByKeys: cursor.byKeys
+    foreground: accentFilled ? FoamyPalette.accentInk : FoamyPalette.secondaryText
+    // The cursor shows on a disabled button too (YouTube's shuffle and
+    // repeat, a player that cannot skip): the keys still stop there.
+    color: accentFilled ? Commons.Color.accent : hasCursor || (hovered && enabled) ? FoamyPalette.hoverFill : "transparent"
+    border.width: (activeFocus && focusable) || (hasCursor && cursorByKeys) ? 1 : 0
+    // On an accent fill the accent border cannot be seen: use accentInk so
+    // focus and keys borders read on the fill inside the button.
+    border.color: accentFilled ? FoamyPalette.accentInk : Commons.Color.accent
     onHoveredChanged: if (hovered)
       view.hover(control.key)
     TransportGlyph {
@@ -758,6 +777,7 @@ PanelKeyCatcher {
     implicitHeight: FoamyStyle.actionSize
     foreground: FoamyPalette.text
     hasCursor: view.hasCursor(key)
+    byKeys: cursor.byKeys
     onHovered: view.hover(key)
     onClicked: if (tab.enabled)
       view.media.selectSource(tab.kind)
