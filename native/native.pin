@@ -5,7 +5,7 @@
 crate native
 binary foamy-media-helper
 toolchain 1.99.1
-kit 0.17.2
+kit 0.17.3
 source d0007288ac4f4b6cccf14a36694ca9e1da2bde52ffec54d504e70bd7dfccc06d
 15d5bc4270da54cce61dabe3cc549309d51afe7305eb45f1d7653a307c512807  bin/aarch64/foamy-media-helper
 e736e65da71fea20c7384d43c8dbd49860a17463fa75a2bac8bb70cd50e45dc3  bin/x86_64/foamy-media-helper
