@@ -8,10 +8,11 @@ import "kit"
 // underline. Pure presentation, fed by Panel.qml (and by preview/Preview.qml
 // with mock data).
 //
-// Cost while music plays: the label pans only while playing, with the popup
-// closed and reduced motion off (otherwise it rests elided at its start); the
-// equalizer steps at 8 Hz; the underline moves without an animation, and only
-// as often as it gains a pixel (Panel.qml's position tick).
+// Cost while music plays: the label pans only while playing, on screen, with
+// the popup closed and reduced motion off (otherwise it rests elided at its
+// start); the equalizer steps at 8 Hz while on screen; the underline moves
+// without an animation, and only as often as it gains a pixel (Panel.qml's
+// position tick).
 Item {
   id: root
 
@@ -34,6 +35,9 @@ Item {
   // The popup is open: the bar's open-panel mark sits where the underline
   // would be, and the popup shows the timeline anyway.
   property bool popupOpen: false
+  // The bar surface is on screen: not slid away, locked or under a fullscreen
+  // window (Panel.surfaceShown). Item visibility stays true in those cases.
+  property bool onScreen: true
 
   readonly property bool progressShown: progressLine.visible
   readonly property real progressWidth: Math.max(1, width - Style.space(12))
@@ -117,7 +121,7 @@ Item {
 
       SequentialAnimation {
         id: marquee
-        running: root.animateTitle && root.playing && !root.popupOpen && labelText.overflow > 0 && labelClip.visible && root.visible && !FoamyMotion.reduceMotion
+        running: root.animateTitle && root.playing && !root.popupOpen && labelText.overflow > 0 && labelClip.visible && root.visible && root.onScreen && !FoamyMotion.reduceMotion
         loops: Animation.Infinite
         onRunningChanged: if (!running)
           labelText.panOffset = 0
@@ -149,11 +153,12 @@ Item {
 
     Equalizer {
       id: barEqualizer
+      objectName: "mediaBarEqualizer"
       anchors.verticalCenter: parent.verticalCenter
       visible: root.showEqualizer && !root.vertical && root.live
       accent: root.accent
       playing: root.playing
-      animate: root.visible
+      animate: root.visible && root.onScreen
     }
   }
 

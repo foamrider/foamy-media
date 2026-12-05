@@ -69,14 +69,23 @@ function sourceKind(player, youtubeWindowTitle, browserName) {
   return ""
 }
 
+// `players` can be a Qt sequence, so it is walked by index.
 function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName) {
   var list = players && players.length !== undefined ? players : []
+  var matching = []
+  for (var i = 0; i < list.length; i++)
+    if (sourceKind(list[i], youtubeWindowTitle, browserName) === kind) matching.push(list[i])
+  return pickPlayer(matching, stoppedState)
+}
+
+// A playing client wins over an idle one. Among idle clients, keep the paused
+// track ahead of an empty instance so it remains visible in the bar.
+function pickPlayer(list, stoppedState) {
   var idle = null
   var idleWithTrack = null
 
   for (var i = 0; i < list.length; i++) {
     var p = list[i]
-    if (sourceKind(p, youtubeWindowTitle, browserName) !== kind) continue
     if (p.isPlaying) return p
     if (!idleWithTrack && hasDisplayableTrack(p, stoppedState)) idleWithTrack = p
     if (!idle) idle = p
@@ -85,10 +94,30 @@ function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName
   return idleWithTrack || idle
 }
 
-// A playing client wins over an idle one. Among idle clients, keep the paused
-// track ahead of an empty instance so it remains visible in the bar.
-function findSpotify(players, stoppedState) {
-  return findSource(players, "spotify", "", stoppedState)
+// Browser sessions share their controls across tabs. Only a currently
+// reported Spotify page URL identifies the source. If several sessions of
+// equal priority qualify, there is no single web player to control.
+function findSpotify(players, stoppedState, windowForPlayer) {
+  var nativePlayers = [], playing = [], paused = []
+  for (var i = 0; i < (players || []).length; i++) {
+    var player = players[i]
+    if (isSpotify(player)) {
+      nativePlayers.push(player)
+      continue
+    }
+    if (!windowForPlayer || !player || player.playbackState === stoppedState
+        || !player.metadata || urlHost(player.metadata["xesam:url"]) !== "open.spotify.com"
+        || !windowForPlayer(player)) continue
+    if (player.isPlaying) playing.push(player)
+    else paused.push(player)
+  }
+  var web = playing.length ? playing : paused
+  // Keep native clients first so a verified web player only wins when it
+  // has higher playback priority.
+  var native = pickPlayer(nativePlayers, stoppedState)
+  if (web.length !== 1) return native
+  if (!native || native.playbackState === stoppedState) return web[0]
+  return pickPlayer([native, web[0]], stoppedState)
 }
 
 function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
@@ -563,6 +592,15 @@ function reconcileSource(current, state) {
   return state.spotifyOpen ? "spotify" : state.youtubeOpen ? "youtube" : "spotify"
 }
 
+// Whether a bar instance is on screen for animation and the progress tick.
+// Omarchy 4.6 slides a hidden bar off screen and keeps drawing it under the
+// lock screen (bar.barHidden, bar.sessionLocked), and tells a widget when a
+// fullscreen window covers its own monitor's bar (underFullscreen, injected
+// per widget). Omarchy 4.5 has none of these: missing means shown.
+function barSurfaceShown(bar, underFullscreen) {
+  return !(bar && bar.barHidden === true) && !(bar && bar.sessionLocked === true) && underFullscreen !== true
+}
+
 // How often (ms) the bar re-reads the playback position: about once per
 // pixel the progress underline gains, at most once a second and at least
 // every five seconds.
@@ -586,6 +624,7 @@ if (typeof module !== "undefined") {
     sourceKind: sourceKind,
     findSource: findSource,
     findSpotify: findSpotify,
+    barSurfaceShown: barSurfaceShown,
     findYoutube: findYoutube,
     trackFieldLimit: trackFieldLimit,
     trackField: trackField,

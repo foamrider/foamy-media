@@ -38,7 +38,7 @@ else
   skip "the aarch64 helper: no qemu-aarch64 binfmt"
 fi
 if ((ci || fast)); then
-  skip "i18n_runtime.py, runtime.py, art-runtime.py, tooltip-runtime.py: offscreen Quickshell"
+  skip "i18n_runtime.py, runtime.py, art-runtime.py, tooltip-runtime.py, web-runtime.py: offscreen Quickshell"
 elif [ ! -f "$kit/preview/harness.py" ]; then
   echo "FAIL the runtime tests need foamy-kit (set FOAMY_KIT)"
   status=1
@@ -47,5 +47,6 @@ else
   run python3 -I tests/runtime.py
   run python3 -I tests/art-runtime.py
   run python3 -I tests/tooltip-runtime.py
+  run python3 -I tests/web-runtime.py
 fi
 exit $status

@@ -10,8 +10,8 @@ that lasts until the service stops it). Nothing
 reaches the network: the helper is the fake, and the network state the
 widget sees is the kit's fake NetworkManager on a private system bus.
 
-FOAMY_KIT (default ~/GitHub/Personal/foamy-kit) provides the harness;
-FOAMY_HOST_45 picks another 4.5 shell. Needs dbus-python and PyGObject."""
+FOAMY_KIT (default ~/GitHub/Personal/foamy-kit) provides the harness.
+It selects the configured test shell. Needs dbus-python and PyGObject."""
 
 import os
 from pathlib import Path
@@ -26,9 +26,6 @@ KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"
 if not (KIT / "preview/harness.py").exists():
     print(f"SKIP: foamy-kit harness not found at {KIT} (set FOAMY_KIT)")
     raise SystemExit(0)
-if not os.environ.get("FOAMY_HOST_45"):
-    _root = os.environ.get("OMARCHY_TEST_ROOT")
-    os.environ["FOAMY_HOST_45"] = str(Path(_root) / "shell") if _root else "/usr/share/omarchy/shell"
 sys.path.insert(0, str(KIT / "preview"))
 import fake_nm
 import harness
@@ -91,7 +88,9 @@ def main():
 
 def run(plugin):
     shell = (PLUGIN / "tests/qml/Art.qml").read_text()
-    r = harness.Run("4.5", shell, plugin=plugin, language="en", prefix="foamy-media-art-", system_bus="private")
+    r = harness.Run(
+        harness.test_host(), shell, plugin=plugin, language="en", prefix="foamy-media-art-", system_bus="private"
+    )
     connectivity = r.base / "connectivity"
     fake_nm.set_connectivity(connectivity, fake_nm.NONE)
     (r.out / "helper-mode").write_text("ok\n")
@@ -126,7 +125,7 @@ def run(plugin):
         if "Cannot open" in line and "/covers/" in line
     ]
     ok = "FOAMY DONE" in log and not failures
-    print(f"{'PASS' if ok else 'FAIL'} art 4.5: {result}; helper calls: {len(calls)}")
+    print(f"{'PASS' if ok else 'FAIL'} art {r.host_name}: {result}; helper calls: {len(calls)}")
     if not ok:
         print("\n".join("    " + line for line in (failures or log.splitlines()[-40:])))
         print(f"    logs kept in {r.base}")

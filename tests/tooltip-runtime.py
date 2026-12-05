@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The hover tooltip on the installed Omarchy 4.5 shell, offscreen.
+"""The hover tooltip on the selected Omarchy shell, offscreen.
 
 A scripted Spotify (tests/fake-mpris.py) on the harness's private session bus
 publishes hostile titles and artists. tests/qml/Tooltip.qml hovers the real
@@ -10,8 +10,8 @@ an AutoText Text, for hosts that leave the format unset), and inotify confirms
 that no image named by an `<img src>` title is opened, while a control Text
 fed the raw markup does open its own probe image.
 
-FOAMY_KIT (default ~/GitHub/Personal/foamy-kit) provides the harness;
-FOAMY_HOST_45 picks another 4.5 shell. Needs PyGObject and dbus-daemon."""
+FOAMY_KIT (default ~/GitHub/Personal/foamy-kit) provides the harness.
+It selects the configured test shell. Needs PyGObject and dbus-daemon."""
 
 import ctypes
 import json
@@ -27,9 +27,6 @@ KIT = Path(os.environ.get("FOAMY_KIT", Path.home() / "GitHub/Personal/foamy-kit"
 if not (KIT / "preview/harness.py").exists():
     print(f"SKIP: foamy-kit harness not found at {KIT} (set FOAMY_KIT)")
     raise SystemExit(0)
-if not os.environ.get("FOAMY_HOST_45"):
-    _root = os.environ.get("OMARCHY_TEST_ROOT")
-    os.environ["FOAMY_HOST_45"] = str(Path(_root) / "shell") if _root else "/usr/share/omarchy/shell"
 sys.path.insert(0, str(KIT / "preview"))
 import harness
 import hostenv
@@ -141,11 +138,17 @@ def cases(probe):
 
 
 def main():
-    qml, fmt = host_tooltip(os.environ["FOAMY_HOST_45"])
+    host = harness.test_host()
+    qml, fmt = host_tooltip(harness.host_dir(host)[1])
     print(f"host tooltip Text: {fmt}")
     shell = (PLUGIN / "tests/qml/Tooltip.qml").read_text()
     r = harness.Run(
-        "4.5", shell, plugin=PLUGIN, language="en", prefix="foamy-media-tooltip-", extra={"HostTooltip.qml": qml}
+        host,
+        shell,
+        plugin=PLUGIN,
+        language="en",
+        prefix="foamy-media-tooltip-",
+        extra={"HostTooltip.qml": qml},
     )
     probe = r.base / "probe"
     probe.mkdir()
@@ -194,7 +197,9 @@ def main():
         )
     failures += ["FOAMY FAIL Qt tried to load an image: " + line for line in log.splitlines() if "Cannot open" in line]
     ok = "FOAMY DONE" in log and not failures
-    print(f"{'PASS' if ok else 'FAIL'} tooltip 4.5: {result}; files opened in the probe dir: {sorted(set(opened))}")
+    print(
+        f"{'PASS' if ok else 'FAIL'} tooltip {r.host_name}: {result}; files opened in the probe dir: {sorted(set(opened))}"
+    )
     if not ok:
         print("\n".join("    " + line for line in (failures or log.splitlines()[-40:])))
         print(f"    logs kept in {r.base}")
