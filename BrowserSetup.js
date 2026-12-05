@@ -6,6 +6,7 @@
 function family(value) {
   return String(value || "").toLowerCase().replace(/\.desktop$/, "")
     .replace(/^(google-|org\.)/, "").replace(/-(stable|browser)$/, "")
+    .replace(/^(?:msedge|microsoft-edge)(?:-beta|-dev)?$/, "edge")
 }
 function webApp(appId) {
   var match = /^([A-Za-z0-9._+-]+)-youtube\.com__-(.+)$/.exec(String(appId || ""))

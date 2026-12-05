@@ -135,6 +135,21 @@ test("Spotify web sessions need a current page URL and an open window of their b
   assert.strictEqual(select([identified, nativePlaying]), nativePlaying)
 })
 
+test("a verified paused Edge session beats an empty stopped native client", () => {
+  const B = require("../BrowserSetup.js")
+  const edge = { appId: "msedge-open.spotify.com__-Default" }
+  const windows = B.spotifyWindows([edge])
+  const stopped = { dbusName: "org.mpris.MediaPlayer2.spotify", playbackState: 0, isPlaying: false }
+  const bridge = { dbusName: "org.mpris.MediaPlayer2.plasma-browser-integration", desktopEntry: "microsoft-edge-stable",
+    metadata: { "xesam:url": "https://open.spotify.com/track/1" }, playbackState: 2, isPlaying: false }
+  assert.strictEqual(M.findSpotify([stopped, bridge], 0, () => edge), bridge)
+  const emptyNative = { ...stopped, playbackState: 2 }
+  const webTrack = { ...bridge, trackTitle: "Web track" }
+  assert.strictEqual(M.findSpotify([emptyNative, webTrack], 0, () => edge), webTrack)
+  assert.strictEqual(B.spotifyWindowFor(windows, bridge), edge)
+  assert.strictEqual(M.findSpotify([stopped, bridge], 0, p => B.spotifyWindowFor(windows, p)), bridge)
+})
+
 test("a bar on screen: 4.6's hidden, locked and fullscreen states; 4.5 has none", () => {
   assert.strictEqual(M.barSurfaceShown({}, undefined), true, "a 4.5 bar")
   assert.strictEqual(M.barSurfaceShown(null, false), true)

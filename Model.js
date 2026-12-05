@@ -114,7 +114,10 @@ function findSpotify(players, stoppedState, windowForPlayer) {
   var web = playing.length ? playing : paused
   // Keep native clients first so a verified web player only wins when it
   // has higher playback priority.
-  return pickPlayer(web.length === 1 ? nativePlayers.concat(web) : nativePlayers, stoppedState)
+  var native = pickPlayer(nativePlayers, stoppedState)
+  if (web.length !== 1) return native
+  if (!native || native.playbackState === stoppedState) return web[0]
+  return pickPlayer([native, web[0]], stoppedState)
 }
 
 function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
