@@ -69,14 +69,109 @@ function sourceKind(player, youtubeWindowTitle, browserName) {
   return ""
 }
 
+// ------------------------------------------------------ Spotify web player
+//
+// Without a native client, Omarchy's `omarchy launch spotify` opens
+// https://open.spotify.com/ as a Chromium-family web app (omarchy-launch-
+// spotify, then omarchy-launch-webapp with the default browser). The browser
+// names that window "<browser>-open.spotify.com__-<profile>" and publishes
+// its media session under its own MPRIS name, which every other tab of that
+// browser shares. So a browser player counts as Spotify only next to that
+// window, under that browser's MPRIS name, and with page or track evidence
+// that it is the Spotify page: its xesam:url on open.spotify.com, or (the
+// browsers publish no xesam:url today) the web app's window title, which
+// Spotify sets to "<title> • <artist>" while it plays, with no cover from a
+// host other than Spotify's.
+
+// The browser family of a Spotify web-app window, or null. Chromium and
+// Google Chrome both name the window "chrome-…" but publish MPRIS as
+// "chromium" and "chrome" (BrowserSetup.playerFamilies does the same for
+// YouTube), so a chrome window accepts either.
+function spotifyWebApp(window) {
+  var appId = window ? window.appId : ""
+  if (typeof appId !== "string" || appId.length > 200) return null
+  var match = /^([A-Za-z0-9._+-]+)-open\.spotify\.com__-([^\x00-\x1f\x7f]+)$/.exec(appId)
+  if (!match) return null
+  var browser = match[1].toLowerCase()
+  return {
+    title: typeof window.title === "string" ? window.title : "",
+    families: browser === "chrome" ? ["chrome", "chromium"] : [browser]
+  }
+}
+
+function findSpotifyWebWindow(windows) {
+  var list = windows && windows.length !== undefined ? windows : []
+  for (var i = 0; i < list.length; i++)
+    if (spotifyWebApp(list[i])) return list[i]
+  return null
+}
+
+// Spotify's cover hosts (i.scdn.co, and image-cdn-*.spotifycdn.com for some
+// images), matched on a label boundary like artHostAllowed.
+var spotifyArtHosts = ["scdn.co", "spotifycdn.com"]
+
+function hostOnLabel(host, domain) {
+  var suffix = "." + domain
+  return host === domain || (host.length > suffix.length && host.slice(-suffix.length) === suffix)
+}
+
+// A cover that could be the Spotify page's: none, the browser's local copy
+// (Chromium publishes the page's artwork as a file:// it wrote), or one
+// from Spotify's hosts. A remote cover from anywhere else is another page's.
+function spotifyArtPossible(value) {
+  if (value === undefined || value === null || value === "") return true
+  var url = metadataUrl(value)
+  if (url.indexOf("file://") === 0) return !artUnprintable(url)
+  var host = urlHost(url)
+  for (var i = 0; i < spotifyArtHosts.length; i++)
+    if (host && hostOnLabel(host, spotifyArtHosts[i])) return true
+  return false
+}
+
+function spotifyWindowTitleMatches(player, windowTitle) {
+  if (typeof windowTitle !== "string" || !windowTitle || windowTitle.length > metadataInputLimit) return false
+  var rawTitle = player && player.trackTitle
+  var rawArtist = player && player.trackArtist
+  if (typeof rawTitle !== "string" || !rawTitle || rawTitle.length > metadataInputLimit) return false
+  if (typeof rawArtist !== "string" || rawArtist.length > metadataInputLimit) return false
+  var title = rawTitle.trim().normalize("NFC")
+  var artist = rawArtist.trim().normalize("NFC")
+  if (!title) return false
+  return windowTitle.trim().normalize("NFC") === (artist ? title + " \u2022 " + artist : title)
+}
+
+// `web` is spotifyWebApp() of the open Spotify web-app window, or null.
+function isSpotifyWeb(player, web) {
+  if (!player || !web) return false
+  var dbusName = String(player.dbusName || "").toLowerCase()
+  var named = false
+  for (var i = 0; i < web.families.length; i++) {
+    var prefix = "org.mpris.mediaplayer2." + web.families[i]
+    if (dbusName === prefix || dbusName.indexOf(prefix + ".") === 0) named = true
+  }
+  if (!named) return false
+  var pageUrl = player.metadata && player.metadata["xesam:url"]
+  if (pageUrl !== undefined && pageUrl !== null && pageUrl !== "") return urlHost(pageUrl) === "open.spotify.com"
+  return spotifyArtPossible(player.trackArtUrl) && spotifyWindowTitleMatches(player, web.title)
+}
+
+// `players` can be a Qt sequence, so it is walked by index.
 function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName) {
   var list = players && players.length !== undefined ? players : []
+  var matching = []
+  for (var i = 0; i < list.length; i++)
+    if (sourceKind(list[i], youtubeWindowTitle, browserName) === kind) matching.push(list[i])
+  return pickPlayer(matching, stoppedState)
+}
+
+// A playing client wins over an idle one. Among idle clients, keep the paused
+// track ahead of an empty instance so it remains visible in the bar.
+function pickPlayer(list, stoppedState) {
   var idle = null
   var idleWithTrack = null
 
   for (var i = 0; i < list.length; i++) {
     var p = list[i]
-    if (sourceKind(p, youtubeWindowTitle, browserName) !== kind) continue
     if (p.isPlaying) return p
     if (!idleWithTrack && hasDisplayableTrack(p, stoppedState)) idleWithTrack = p
     if (!idle) idle = p
@@ -85,10 +180,16 @@ function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName
   return idleWithTrack || idle
 }
 
-// A playing client wins over an idle one. Among idle clients, keep the paused
-// track ahead of an empty instance so it remains visible in the bar.
-function findSpotify(players, stoppedState) {
-  return findSource(players, "spotify", "", stoppedState)
+// Native clients are listed ahead of the web player, so they win a tie.
+// `spotifyWeb` is spotifyWebApp() of the open Spotify web-app window, or null.
+function findSpotify(players, stoppedState, spotifyWeb) {
+  var list = players && players.length !== undefined ? players : []
+  var native = [], web = []
+  for (var i = 0; i < list.length; i++) {
+    if (isSpotify(list[i])) native.push(list[i])
+    else if (isSpotifyWeb(list[i], spotifyWeb)) web.push(list[i])
+  }
+  return pickPlayer(native.concat(web), stoppedState)
 }
 
 function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
@@ -563,6 +664,15 @@ function reconcileSource(current, state) {
   return state.spotifyOpen ? "spotify" : state.youtubeOpen ? "youtube" : "spotify"
 }
 
+// Whether a bar instance is on screen for animation and the progress tick.
+// Omarchy 4.6 slides a hidden bar off screen and keeps drawing it under the
+// lock screen (bar.barHidden, bar.sessionLocked), and tells a widget when a
+// fullscreen window covers its own monitor's bar (underFullscreen, injected
+// per widget). Omarchy 4.5 has none of these: missing means shown.
+function barSurfaceShown(bar, underFullscreen) {
+  return !(bar && bar.barHidden === true) && !(bar && bar.sessionLocked === true) && underFullscreen !== true
+}
+
 // How often (ms) the bar re-reads the playback position: about once per
 // pixel the progress underline gains, at most once a second and at least
 // every five seconds.
@@ -586,6 +696,10 @@ if (typeof module !== "undefined") {
     sourceKind: sourceKind,
     findSource: findSource,
     findSpotify: findSpotify,
+    spotifyWebApp: spotifyWebApp,
+    findSpotifyWebWindow: findSpotifyWebWindow,
+    isSpotifyWeb: isSpotifyWeb,
+    barSurfaceShown: barSurfaceShown,
     findYoutube: findYoutube,
     trackFieldLimit: trackFieldLimit,
     trackField: trackField,

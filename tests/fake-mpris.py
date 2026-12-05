@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""A scripted Spotify on the session bus, for tests/tooltip-runtime.py.
+"""A scripted player on the session bus, for tests/tooltip-runtime.py and
+tests/web-runtime.py.
 
-Owns org.mpris.MediaPlayer2.spotify and plays the tracks in the JSON file
-named by argv[1] ([{"title", "artist", "status"}…]), one at a time: the
-player's own Next() moves to the next one, so the widget drives the script
-through MPRIS exactly as it would drive Spotify. Prints "FAKE MPRIS UP" once
-the name is owned. Needs PyGObject (Gio)."""
+Owns org.mpris.MediaPlayer2.spotify (or the bus name, identity and desktop
+entry given as argv[2:5], e.g. a Chromium web player) and plays the tracks in
+the JSON file named by argv[1] ([{"title", "artist", "status", "art"?,
+"url"?}…]), one at a time: the player's own Next() moves to the next one, so
+the widget drives the script through MPRIS exactly as it would drive the real
+player. Prints "FAKE MPRIS UP" once the name is owned. Needs PyGObject (Gio)."""
 
 import json
 import signal
@@ -51,6 +53,9 @@ XML = f"""<node>
 </node>"""
 
 tracks = json.loads(open(sys.argv[1], encoding="utf-8").read())
+BUS_NAME, IDENTITY, DESKTOP_ENTRY = (
+    sys.argv[2:5] if len(sys.argv) >= 5 else ("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify")
+)
 state = {"index": 0, "connection": None}
 
 
@@ -60,15 +65,17 @@ def track():
 
 def metadata():
     t = track()
-    return GLib.Variant(
-        "a{sv}",
-        {
-            "mpris:trackid": GLib.Variant("o", f"/org/foamy/track/{state['index']}"),
-            "mpris:length": GLib.Variant("x", 200_000_000),
-            "xesam:title": GLib.Variant("s", t["title"]),
-            "xesam:artist": GLib.Variant("as", [t["artist"]] if t["artist"] else []),
-        },
-    )
+    fields = {
+        "mpris:trackid": GLib.Variant("o", f"/org/foamy/track/{state['index']}"),
+        "mpris:length": GLib.Variant("x", 200_000_000),
+        "xesam:title": GLib.Variant("s", t["title"]),
+        "xesam:artist": GLib.Variant("as", [t["artist"]] if t["artist"] else []),
+    }
+    if t.get("art"):
+        fields["mpris:artUrl"] = GLib.Variant("s", t["art"])
+    if t.get("url"):
+        fields["xesam:url"] = GLib.Variant("s", t["url"])
+    return GLib.Variant("a{sv}", fields)
 
 
 def properties(interface):
@@ -77,8 +84,8 @@ def properties(interface):
             "CanQuit": GLib.Variant("b", False),
             "CanRaise": GLib.Variant("b", False),
             "HasTrackList": GLib.Variant("b", False),
-            "Identity": GLib.Variant("s", "Spotify"),
-            "DesktopEntry": GLib.Variant("s", "spotify"),
+            "Identity": GLib.Variant("s", IDENTITY),
+            "DesktopEntry": GLib.Variant("s", DESKTOP_ENTRY),
             "SupportedUriSchemes": GLib.Variant("as", []),
             "SupportedMimeTypes": GLib.Variant("as", []),
         }
@@ -127,7 +134,7 @@ def on_bus(connection, name):
 loop = GLib.MainLoop()
 Gio.bus_own_name(
     Gio.BusType.SESSION,
-    "org.mpris.MediaPlayer2.spotify",
+    BUS_NAME,
     Gio.BusNameOwnerFlags.NONE,
     on_bus,
     lambda _c, _n: print("FAKE MPRIS UP", flush=True),

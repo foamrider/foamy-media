@@ -98,6 +98,95 @@ test("player matching: Spotify, YouTube and the window title", () => {
   assert.strictEqual(M.findYoutube([normalVivaldiMedia]), null)
 })
 
+test("Spotify web app: only its own browser player, with Spotify's page or track", () => {
+  // Omarchy 4.6 opens open.spotify.com as a Chromium web app when no native
+  // client is installed; Chromium publishes MPRIS as "chromium", Chrome as "chrome".
+  const window = { appId: "chrome-open.spotify.com__-Default", title: "Instant Crush • Daft Punk" }
+  const web = M.spotifyWebApp(window)
+  assert.deepStrictEqual(web, { title: window.title, families: ["chrome", "chromium"] })
+  assert.deepStrictEqual(M.spotifyWebApp({ appId: "brave-open.spotify.com__-Profile_2", title: "" }).families, ["brave"])
+  for (const appId of [
+    "chrome-youtube.com__-Default",
+    "chrome-open.spotify.com.evil.test__-Default",
+    "chrome-evilopen.spotify.com__-Default",
+    "chrome-open.spotify.com__-",
+    "chrome-open.spotify.com__-Default\n",
+    "spotify",
+    "x".repeat(190) + "-open.spotify.com__-Default",
+    7,
+  ])
+    assert.strictEqual(M.spotifyWebApp({ appId, title: "" }), null, JSON.stringify(appId))
+  assert.strictEqual(M.spotifyWebApp(null), null)
+  assert.strictEqual(M.findSpotifyWebWindow([{ appId: "chrome-youtube.com__-Default" }, window]), window)
+  assert.strictEqual(M.findSpotifyWebWindow(undefined), null)
+
+  const webPlayer = {
+    dbusName: "org.mpris.MediaPlayer2.chromium.instance4242",
+    identity: "Chromium",
+    metadata: {},
+    trackTitle: "Instant Crush",
+    trackArtist: "Daft Punk",
+    trackArtUrl: "https://i.scdn.co/image/ab67616d0000b273",
+    isPlaying: true,
+  }
+  assert.ok(!M.isSpotify(webPlayer), "a browser player is never a native client")
+  assert.ok(M.isSpotifyWeb(webPlayer, web))
+  assert.ok(M.isSpotifyWeb(Object.assign({}, webPlayer, { dbusName: "org.mpris.MediaPlayer2.chrome.instance1" }), web))
+  assert.ok(M.isSpotifyWeb(Object.assign({}, webPlayer, { trackArtUrl: "https://image-cdn-ak.spotifycdn.com/image/ab67" }), web))
+  // Chromium hands over its own copy of the page's artwork, or none yet.
+  assert.ok(M.isSpotifyWeb(Object.assign({}, webPlayer, { trackArtUrl: "file:///tmp/.org.chromium.Chromium.Ab12Cd" }), web))
+  assert.ok(M.isSpotifyWeb(Object.assign({}, webPlayer, { trackArtUrl: "" }), web))
+  // Canonically equal accents in the window title and the metadata.
+  assert.ok(M.isSpotifyWeb(Object.assign({}, webPlayer, { trackTitle: "Rosé" }), M.spotifyWebApp({ appId: window.appId, title: "Rosé • Daft Punk" })))
+  // A page URL, when the browser publishes one, decides on its own.
+  const withUrl = Object.assign({}, webPlayer, { trackArtUrl: "", metadata: { "xesam:url": "https://open.spotify.com/track/1" } })
+  assert.ok(M.isSpotifyWeb(withUrl, M.spotifyWebApp({ appId: window.appId, title: "Spotify" })))
+  // Other tabs and lookalikes of the same browser.
+  const rejected = {
+    "no web-app window": [webPlayer, null],
+    "another browser's player": [Object.assign({}, webPlayer, { dbusName: "org.mpris.MediaPlayer2.vivaldi.instance1" }), web],
+    "a bus name that only starts with the browser": [Object.assign({}, webPlayer, { dbusName: "org.mpris.MediaPlayer2.chromiumx" }), web],
+    "another page's URL": [Object.assign({}, webPlayer, { metadata: { "xesam:url": "https://www.youtube.com/watch?v=1" } }), web],
+    "a lookalike page host": [Object.assign({}, webPlayer, { metadata: { "xesam:url": "https://open.spotify.com.evil.test/" } }), web],
+    "a page URL with user info": [Object.assign({}, webPlayer, { metadata: { "xesam:url": "https://open.spotify.com@evil.test/" } }), web],
+    "a cover from another host": [Object.assign({}, webPlayer, { trackArtUrl: "https://i.ytimg.com/vi/1/hq.jpg" }), web],
+    "a lookalike cover host": [Object.assign({}, webPlayer, { trackArtUrl: "https://evilscdn.co/image/1" }), web],
+    "a cover over http": [Object.assign({}, webPlayer, { trackArtUrl: "http://i.scdn.co/image/1" }), web],
+    "a cover that is not a URL": [Object.assign({}, webPlayer, { trackArtUrl: "data:image/png;base64,AAAA" }), web],
+    "an oversized cover URL": [Object.assign({}, webPlayer, { trackArtUrl: "https://i.scdn.co/" + "x".repeat(4096) }), web],
+    "another tab's track": [Object.assign({}, webPlayer, { trackTitle: "Other video" }), web],
+    "a title that only starts the same": [webPlayer, M.spotifyWebApp({ appId: window.appId, title: "Instant Crush • Daft Punk and more" })],
+    "the web player's idle title": [webPlayer, M.spotifyWebApp({ appId: window.appId, title: "Spotify – Web Player" })],
+    "an oversized title": [Object.assign({}, webPlayer, { trackTitle: "x".repeat(4097) }), web],
+  }
+  for (const [label, [player, app]] of Object.entries(rejected)) assert.ok(!M.isSpotifyWeb(player, app), label)
+
+  // The web player stands in for a missing native client; a native client
+  // wins a tie, a playing web player wins over a paused native one.
+  const native = { dbusName: "org.mpris.MediaPlayer2.spotify", identity: "Spotify", trackTitle: "Native", isPlaying: false, playbackState: 2 }
+  const otherTab = Object.assign({}, webPlayer, { trackTitle: "Other video" })
+  assert.strictEqual(M.findSpotify([otherTab, webPlayer], 0, web), webPlayer)
+  assert.strictEqual(M.findSpotify([webPlayer], 0, null), null, "no window, no web player")
+  assert.strictEqual(M.findSpotify([webPlayer], 0), null)
+  assert.strictEqual(M.findSpotify([otherTab], 0, web), null)
+  assert.strictEqual(M.findSpotify([webPlayer, native], 0, web), webPlayer)
+  const pausedWeb = Object.assign({}, webPlayer, { isPlaying: false, playbackState: 2 })
+  assert.strictEqual(M.findSpotify([pausedWeb, native], 0, web), native)
+  assert.strictEqual(M.findSpotify([pausedWeb], 0, web), pausedWeb)
+  // The YouTube matcher never takes the Spotify page for its own.
+  assert.strictEqual(M.findYoutube([webPlayer], "Instant Crush • Daft Punk", 0, "chromium"), null)
+})
+
+test("a bar on screen: 4.6's hidden, locked and fullscreen states; 4.5 has none", () => {
+  assert.strictEqual(M.barSurfaceShown({}, undefined), true, "a 4.5 bar")
+  assert.strictEqual(M.barSurfaceShown(null, false), true)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: false }, false), true)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: true, sessionLocked: false }, false), false)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: true }, false), false)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: false }, true), false)
+  assert.strictEqual(M.barSurfaceShown({}, true), false)
+})
+
 test("the bar label and when the widget shows", () => {
   const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
   const player = { trackTitle: "Instant Crush", trackArtist: "Daft Punk", isPlaying: true }

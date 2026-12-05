@@ -16,7 +16,7 @@ omarchy plugin add https://github.com/foamrider/foamy-media.git --enable
 Requires Omarchy 4.5.
 
 Requires an MPRIS player (Spotify, spotifyd, spotify-player, or a
-Chromium-family browser for YouTube). Optional:
+Chromium-family browser for YouTube and Spotify's web player). Optional:
 
 - Covers and the album-colour band: ImageMagick (`magick`), run by the
   plugin's bundled helper, `bin/<arch>/foamy-media-helper` (static binaries
@@ -47,6 +47,18 @@ Chromium-family browser for YouTube). Optional:
   plugin: start the web app yourself and it shows up here.
 - The widget hides when no supported player has a track; paused tracks stay
   visible. Turn off **Hide when stopped** to keep a dimmed source icon.
+- Without a native client, Omarchy opens Spotify as a web app
+  (open.spotify.com in a Chromium-family browser). The widget controls it
+  through that browser's MPRIS player, but only while the web app's window is
+  open and the player's track is the one the window names ("title • artist",
+  with no cover from another site) or its page is open.spotify.com.
+  Media in the browser's other tabs is never taken for Spotify, and a
+  native client wins when both have a track and neither plays. Shuffle and
+  repeat stay native-only.
+- The title marquee, the bar equalizer and the progress underline's position
+  reads stop on a monitor whose bar is hidden, locked or under a fullscreen
+  window (Omarchy 4.6). Another monitor's visible bar or an open popup keeps
+  the position fresh.
 
 Keyboard: Up/Down (or `j`/`k`) move the cursor between rows; Left/Right (or
 `h`/`l`) move along the transport and source rows, seek five seconds on the
