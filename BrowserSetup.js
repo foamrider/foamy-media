@@ -30,6 +30,46 @@ function description(appId) {
 function playerFamilies(browserFamily) {
   return browserFamily === "chrome" ? ["chrome", "chromium"] : [browserFamily]
 }
+// Omarchy opens Spotify as an --app window. Keep every profile and browser:
+// the current media session can belong to any of them.
+function spotifyWindows(windows) {
+  var result = []
+  for (var i = 0; i < windows.length; i++) {
+    var window = windows[i]
+    var id = window && window.appId
+    if (typeof id !== "string" || id.length > 200) continue
+    var app = /^([A-Za-z0-9._+-]+)-open\.spotify\.com__-([^\x00-\x1f\x7f]+)$/.exec(id)
+    if (app) result.push({window:window, families:playerFamilies(family(app[1]))})
+  }
+  return result
+}
+
+// Plasma Browser Integration reports its browser in DesktopEntry. Each
+// additional instance appends its PID to the integration's bus name.
+function spotifyWindowFor(windows, player) {
+  var browser = ""
+  if (player) {
+    var name = player.dbusName
+    if (typeof name !== "string" || name.length > 255) return null
+    if (/^org\.mpris\.MediaPlayer2\.plasma-browser-integration(?:-[0-9]+)?$/.test(name)) {
+      var entry = player.desktopEntry
+      if (typeof entry !== "string" || entry.length > 255) return null
+      browser = family(entry)
+    } else {
+      var match = /^org\.mpris\.MediaPlayer2\.([A-Za-z0-9_+-]+)(?:\.|$)/.exec(name)
+      if (match) browser = family(match[1])
+    }
+    if (!browser) return null
+  }
+  var first = null
+  for (var i = 0; i < windows.length; i++) {
+    var app = windows[i]
+    if (player && app.families.indexOf(browser) === -1) continue
+    if (app.window.activated) return app.window
+    if (!first) first = app.window
+  }
+  return first
+}
 function unique(values) {
   var result = []
   for (var i = 0; i < values.length; i++)
@@ -78,4 +118,4 @@ function candidates(windows, players, hint) {
     return Number(b.hinted) - Number(a.hinted) || a.title.localeCompare(b.title) || a.id.localeCompare(b.id)
   })
 }
-if (typeof module !== "undefined") module.exports = {description:description, webApp:webApp, suggestion:suggestion, candidates:candidates, omarchyAppId:omarchyAppId}
+if (typeof module !== "undefined") module.exports = {spotifyWindows:spotifyWindows, spotifyWindowFor:spotifyWindowFor, description:description, webApp:webApp, suggestion:suggestion, candidates:candidates, omarchyAppId:omarchyAppId}

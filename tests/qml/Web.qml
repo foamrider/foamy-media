@@ -5,12 +5,8 @@ import qs.Ui
 import "harness"
 import "plugin" as Media
 
-// Spotify's web player (run by tests/web-runtime.py). A scripted Chromium
-// player plays on the private session bus; the widget reads the real MPRIS
-// list and a stand-in for the compositor's windows. The player is Spotify
-// only next to the open.spotify.com web-app window and while its track is
-// the one that window names; another tab's media of the same browser never
-// is, and a native client is not required.
+// Read both private-bus players through Quickshell. They have identical
+// track metadata. Only the integration can identify its active tab.
 ShellRoot {
   id: shell
   readonly property string host: Quickshell.env("FOAMY_HOST")
@@ -48,12 +44,28 @@ ShellRoot {
     }
   }
 
+  QtObject {
+    id: otherWindow
+    property string appId: "brave-open.spotify.com__-Profile_2"
+    property string title: "Instant Crush • Daft Punk"
+    property int activations: 0
+    function activate() {
+      activations++
+    }
+  }
+
   FloatingWindow {
     implicitWidth: 1280
     implicitHeight: 720
     color: "black"
     ScreenSim {
       id: sim
+    }
+    Media.MediaView {
+      id: view
+      y: 80
+      width: 420
+      media: panel
     }
     Media.Panel {
       id: panel
@@ -76,10 +88,10 @@ ShellRoot {
   }
   Component.onCompleted: Qt.callLater(noPlayer)
 
-  function browserPlayer() {
+  function busPlayer(name) {
     var list = panel.players
     for (var i = 0; i < list.length; i++)
-      if (String(list[i].dbusName) === "org.mpris.MediaPlayer2.chromium.instance4242")
+      if (String(list[i].dbusName) === name)
         return list[i]
     return null
   }
@@ -88,21 +100,43 @@ ShellRoot {
     eq(panel.spotifyOpen, false, "no Spotify before anything plays")
     console.log("FOAMY WAITING FOR PLAYER")
     wait.waitFor(function () {
-      var p = shell.browserPlayer()
-      return p !== null && p.trackTitle === "Instant Crush" && p.isPlaying
-    }, 60000, withoutWindow, "the browser player arrives")
+      var p = shell.busPlayer("org.mpris.MediaPlayer2.chromium.instance4242")
+      var bridge = shell.busPlayer("org.mpris.MediaPlayer2.plasma-browser-integration-4243")
+      return p && bridge && p.trackTitle === "Instant Crush" && bridge.trackTitle === p.trackTitle
+    }, 10000, withoutWindow, "both browser players arrive")
   }
 
-  // Without the web app's window, the browser's media is any tab's.
+  function checkUnavailable(label) {
+    eq(panel.live, false, label + ": no playback target")
+    eq(panel.statusObject().running, true, label + ": Spotify is open")
+    eq(panel.tooltipText, "Playback controls unavailable", label + ": honest about unknown playback")
+    eq(view.stops.join(","), "settings,tab:spotify,launch", label + ": the popup offers Show Spotify")
+    eq(panel.statusObject().title, "", label + ": no other tab's track")
+    eq(panel.playPause(), false, label + ": play/pause only shows the app")
+    eq(panel.skipNext(), false, label + ": no next")
+    eq(panel.skipPrevious(), false, label + ": no previous")
+    eq(panel.seekBy(5), false, label + ": no seek")
+    eq(panel.nudgeVolume(0.1), false, label + ": no volume")
+    eq(panel.toggleShuffle(), false, label + ": no shuffle")
+    eq(panel.cycleLoop(), false, label + ": no repeat")
+  }
+
   function withoutWindow() {
     eq(panel.spotifyOpen, false, "a browser player alone is not Spotify")
-    eq(panel.live, false, "and nothing is controllable")
     panel.toplevelModel = {
-      values: [webWindow]
+      values: [webWindow, otherWindow]
     }
+    checkUnavailable("same title in the Spotify window and another origin")
+    eq(webWindow.activations, 1, "play/pause showed an open Spotify window")
+    // The integration now reports the Spotify tab. Only this fixture step
+    // drives the bridge directly. The next step goes through the widget.
+    panel.toplevelModel = {
+      values: [otherWindow, webWindow]
+    }
+    shell.busPlayer("org.mpris.MediaPlayer2.plasma-browser-integration-4243").next()
     wait.waitFor(function () {
-      return panel.live
-    }, 10000, withWindow, "next to the web app's window, the player is Spotify")
+      return panel.live && panel.player.dbusName === "org.mpris.MediaPlayer2.plasma-browser-integration-4243"
+    }, 3000, withWindow, "match the second browser's web app")
   }
 
   function withWindow() {
@@ -126,28 +160,42 @@ ShellRoot {
 
   function afterGrab() {
     panel.launch()
-    eq(JSON.stringify(recordingBar.ran), JSON.stringify(["omarchy launch spotify"]), "launch hands Omarchy its launch-or-focus command")
-    // The window names something else: the player can no longer be shown as
-    // Spotify's, but Spotify is still open.
-    webWindow.title = "Spotify – Web Player"
-    eq(panel.live, false, "a window title that names no track: nothing to control")
-    eq(panel.spotifyOpen, true, "Spotify's window is still open")
-    eq(panel.tooltipText, "Nothing playing", "the tooltip says nothing plays")
-    webWindow.title = "Instant Crush • Daft Punk"
-    eq(panel.live, true, "the track's title again: Spotify")
-    // Another tab of the same browser takes the media session.
-    var player = panel.player
-    player.next()
+    eq(webWindow.activations, 2, "Show raises the matching browser's window")
+    eq(otherWindow.activations, 0, "the other browser keeps its place")
+    eq(recordingBar.ran.length, 0, "no new app was launched")
+    eq(panel.playPause(), true, "pause the identified Spotify page")
     wait.waitFor(function () {
-      var p = shell.browserPlayer()
-      return p !== null && p.trackTitle === "Other video"
-    }, 10000, otherTab, "the fake moves to another tab's video")
+      var bridge = shell.busPlayer("org.mpris.MediaPlayer2.plasma-browser-integration-4243")
+      return bridge && !bridge.isPlaying && !bridge.trackTitle
+    }, 3000, paused, "the provider pauses and clears its track title")
+  }
+
+  function paused() {
+    webWindow.title = "Spotify – Web Player"
+    panel.settings = {
+      id: "foamy.media",
+      hideWhenClosed: true
+    }
+    eq(panel.live, true, "the paused page URL still identifies Spotify")
+    eq(panel.shown, true, "the identified paused session keeps its bar entry")
+    eq(panel.tooltipText, "Paused", "status survives empty display fields")
+    eq(panel.playPause(), true, "Play works with the idle window title")
+    wait.waitFor(function () {
+      return panel.playing
+    }, 3000, resumed, "the identified page resumed")
+  }
+
+  function resumed() {
+    webWindow.title = "Instant Crush • Daft Punk"
+    eq(panel.skipNext(), true, "the identified player receives Next")
+    wait.waitFor(function () {
+      var bridge = shell.busPlayer("org.mpris.MediaPlayer2.plasma-browser-integration-4243")
+      return bridge && !bridge.metadata["xesam:url"]
+    }, 3000, otherTab, "the active session no longer exposes its origin")
   }
 
   function otherTab() {
-    eq(panel.live, false, "another tab's video is not Spotify")
-    eq(panel.trackTitle, "", "and its title is not shown")
-    eq(panel.spotifyOpen, true, "the web app stays open")
+    checkUnavailable("origin withdrawn with the same track, title, and artist")
     panel.toplevelModel = {
       values: []
     }

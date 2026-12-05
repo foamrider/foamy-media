@@ -13,7 +13,7 @@ spotifyd and spotify-player.
 omarchy plugin add https://github.com/foamrider/foamy-media.git --enable
 ```
 
-Requires Omarchy 4.5.
+Requires Omarchy 4.5 or 4.6.
 
 Requires an MPRIS player (Spotify, spotifyd, spotify-player, or a
 Chromium-family browser for YouTube and Spotify's web player). Optional:
@@ -47,14 +47,27 @@ Chromium-family browser for YouTube and Spotify's web player). Optional:
   plugin: start the web app yourself and it shows up here.
 - The widget hides when no supported player has a track; paused tracks stay
   visible. Turn off **Hide when stopped** to keep a dimmed source icon.
-- Without a native client, Omarchy opens Spotify as a web app
-  (open.spotify.com in a Chromium-family browser). The widget controls it
-  through that browser's MPRIS player, but only while the web app's window is
-  open and the player's track is the one the window names ("title • artist",
-  with no cover from another site) or its page is open.spotify.com.
-  Media in the browser's other tabs is never taken for Spotify, and a
-  native client wins when both have a track and neither plays. Shuffle and
-  repeat stay native-only.
+- Without a native client, Omarchy opens Spotify as a web app. **Show Spotify**
+  raises an existing Spotify web-app window, including windows in other browser
+  profiles. Foamy can control playback when a matching browser player identifies
+  its current page as `https://open.spotify.com` in MPRIS `xesam:url`. For
+  example, Plasma Browser Integration publishes the active tab URL. Playback
+  controls act on that reported Spotify session. MPRIS supplies the site
+  but does not identify a particular Spotify window or browser profile.
+  The browser determines whether play/pause, previous/next, seeking and
+  volume are available. Shuffle and repeat require a native Spotify client. A paused session can resume even if its
+  window returns to the idle title, provided its player still reports the
+  Spotify page. A playing client takes priority over a paused one, and
+  native clients win ties.
+- Stock Chromium on Linux publishes a track ID, title, artist list and optional
+  local cover. These fields can be identical across sites. With no native
+  player, if the page is unknown or several web sessions tie, the popup
+  shows **Playback controls unavailable** for the open web app. **Show Spotify** and
+  the play/pause shortcut focus its window. Track details, playback controls
+  and volume are unavailable. **Hide when stopped** still applies to the bar
+  icon. You can open the popup through IPC while the icon is hidden.
+  [Chromium MPRIS metadata](https://github.com/chromium/chromium/blob/main/components/system_media_controls/linux/system_media_controls_linux.cc) ·
+  [Plasma Browser Integration tab URL](https://github.com/KDE/plasma-browser-integration/blob/master/extension/extension-mpris.js)
 - The title marquee, the bar equalizer and the progress underline's position
   reads stop on a monitor whose bar is hidden, locked or under a fullscreen
   window (Omarchy 4.6). Another monitor's visible bar or an open popup keeps

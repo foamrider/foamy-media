@@ -263,16 +263,17 @@ Panel {
     }
     return null
   }
-  // The open.spotify.com web app Omarchy starts when no native client is
-  // installed (Model's "Spotify web player").
-  readonly property var spotifyWebWindow: {
+  // Every open Spotify web app, including other browsers and profiles.
+  readonly property var spotifyWebWindows: {
     var generation = root.toplevelGeneration
-    return Model.findSpotifyWebWindow(root.toplevelModel ? root.toplevelModel.values || [] : [])
+    return BrowserSetup.spotifyWindows(root.toplevelModel ? root.toplevelModel.values || [] : [])
   }
-  readonly property var spotifyPlayer: Model.findSpotify(players, MprisPlaybackState.Stopped, Model.spotifyWebApp(spotifyWebWindow))
-  // The browser's player, not a native client: it ignores shuffle and repeat.
-  readonly property bool spotifyWeb: spotifyPlayer !== null && spotifyPlayer !== undefined && !Model.isSpotify(spotifyPlayer)
-  readonly property bool spotifyOpen: (spotifyPlayer !== null && spotifyPlayer !== undefined) || spotifyWebWindow !== null
+  function spotifyWindowFor(player) {
+    return BrowserSetup.spotifyWindowFor(root.spotifyWebWindows, player)
+  }
+  readonly property var spotifyPlayer: Model.findSpotify(players, MprisPlaybackState.Stopped, root.spotifyWindowFor)
+  readonly property bool spotifyWeb: !!spotifyPlayer && !Model.isSpotify(spotifyPlayer)
+  readonly property bool spotifyOpen: !!spotifyPlayer || spotifyWebWindows.length > 0
   readonly property bool youtubeOpen: youtubeWindow !== null && youtubeWindow !== undefined
   readonly property bool anySourceOpen: spotifyOpen || youtubeOpen
   readonly property var youtubeCandidate: Model.findYoutube(players, youtubeWindow ? String(youtubeWindow.title || "") : "", MprisPlaybackState.Stopped, root.preference("youtubeMprisName"))
@@ -281,7 +282,7 @@ Panel {
   // an ordinary browser media tab from being treated as this YouTube app.
   readonly property var youtubePlayer: youtubeWindow ? youtubeCandidate : null
   readonly property bool youtubeHasTrack: Model.hasDisplayableTrack(youtubePlayer, MprisPlaybackState.Stopped)
-  readonly property bool spotifyHasTrack: Model.hasDisplayableTrack(spotifyPlayer, MprisPlaybackState.Stopped)
+  readonly property bool spotifyHasTrack: spotifyWeb || Model.hasDisplayableTrack(spotifyPlayer, MprisPlaybackState.Stopped)
   readonly property bool spotifyPlaying: spotifyPlayer !== null && spotifyPlayer !== undefined && spotifyPlayer.isPlaying === true
   readonly property bool youtubePlaying: youtubeHasTrack && youtubePlayer.isPlaying === true
   readonly property bool bothPlaying: spotifyPlaying && youtubePlaying
@@ -300,9 +301,15 @@ Panel {
   readonly property string label: Model.barLabel(player, showArtist, FoamyText.cap)
   // What hovering hands the host's tooltip: bounded, and literal whatever the
   // host's Text makes of markup (Model.tooltipLabel). Without a player it
-  // says what the popup says: an open source (the YouTube window with no
-  // matching player) has nothing playing, a closed one is not running.
-  readonly property string tooltipText: live ? Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText) : Model.literalTooltip(sourceOpen ? FoamyI18n.t("Nothing playing") : FoamyI18n.t("%1 is not running", sourceName))
+  // uses the same open-source state as the popup.
+  readonly property string openSourceState: sourceKind === "spotify" ? FoamyI18n.t("Playback controls unavailable") : FoamyI18n.t("Nothing playing")
+  readonly property string tooltipText: {
+    if (!live)
+      return Model.literalTooltip(sourceOpen ? openSourceState : FoamyI18n.t("%1 is not running", sourceName))
+    if (sourceKind === "spotify" && spotifyWeb && !trackTitle && !trackArtist)
+      return FoamyI18n.t(playing ? "Playing" : "Paused")
+    return Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText)
+  }
 
   readonly property real trackLength: live && player.lengthSupported ? Math.max(0, player.length) : 0
   // Quickshell extrapolates position between polls, so it can overshoot the
@@ -328,7 +335,7 @@ Panel {
   readonly property int loopState: live && player.loopSupported ? player.loopState : MprisLoopState.None
   readonly property string loopName: loopState === MprisLoopState.Track ? "track" : loopState === MprisLoopState.Playlist ? "playlist" : "off"
 
-  readonly property bool shown: Model.shouldShowWidget(spotifyPlayer, youtubePlayer, hideWhenStopped, MprisPlaybackState.Stopped)
+  readonly property bool shown: spotifyWeb || Model.shouldShowWidget(spotifyPlayer, youtubePlayer, hideWhenStopped, MprisPlaybackState.Stopped)
 
   // Source selection is shared; the leader keeps it in step with the players.
   function chooseInitialSource() {
@@ -505,13 +512,21 @@ Panel {
   // YouTube is focus-only: the plugin raises the web-app window it matched
   // (youtubeAppId) and never starts a browser, so a YouTube selection without
   // its window does nothing (the leader falls back to Spotify right after).
-  // Spotify keeps Omarchy's installer-aware launch path. True when it acted.
+  // Raise an existing Spotify web app directly. Omarchy selects or launches
+  // the native client, or starts the web app when no window is available.
   function launch() {
     if (root.sourceKind === "youtube") {
       if (!root.youtubeWindow)
         return false
       root.youtubeWindow.activate()
       return true
+    }
+    if (!root.spotifyPlayer || root.spotifyWeb) {
+      const window = root.spotifyWindowFor(root.spotifyPlayer)
+      if (window) {
+        window.activate()
+        return true
+      }
     }
     if (!bar)
       return false

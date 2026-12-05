@@ -407,7 +407,7 @@ ShellRoot {
   }
 
   function finish() {
-    console.log("FOAMY RESULT 4.5/en " + checks + " checks, " + failures + " failures")
+    console.log("FOAMY RESULT " + Quickshell.env("FOAMY_HOST") + "/en " + checks + " checks, " + failures + " failures")
     console.log("FOAMY DONE")
     Qt.quit()
   }

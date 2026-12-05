@@ -5,7 +5,7 @@ tests/web-runtime.py.
 Owns org.mpris.MediaPlayer2.spotify (or the bus name, identity and desktop
 entry given as argv[2:5], e.g. a Chromium web player) and plays the tracks in
 the JSON file named by argv[1] ([{"title", "artist", "status", "art"?,
-"url"?}…]), one at a time: the player's own Next() moves to the next one, so
+"url"?}…]), one at a time: Next() (or the track's "advanceOn" method) advances, so
 the widget drives the script through MPRIS exactly as it would drive the real
 player. Prints "FAKE MPRIS UP" once the name is owned. Needs PyGObject (Gio)."""
 
@@ -66,7 +66,7 @@ def track():
 def metadata():
     t = track()
     fields = {
-        "mpris:trackid": GLib.Variant("o", f"/org/foamy/track/{state['index']}"),
+        "mpris:trackid": GLib.Variant("o", t.get("trackId", f"/org/foamy/track/{state['index']}")),
         "mpris:length": GLib.Variant("x", 200_000_000),
         "xesam:title": GLib.Variant("s", t["title"]),
         "xesam:artist": GLib.Variant("as", [t["artist"]] if t["artist"] else []),
@@ -107,7 +107,8 @@ def properties(interface):
 
 
 def on_call(connection, _sender, path, interface, method, _params, invocation):
-    if interface == PLAYER and method == "Next" and state["index"] < len(tracks) - 1:
+    print(f"FAKE CALL {method}", flush=True)
+    if interface == PLAYER and method == track().get("advanceOn", "Next") and state["index"] < len(tracks) - 1:
         state["index"] += 1
         changed = {k: v for k, v in properties(PLAYER).items() if k in ("Metadata", "PlaybackStatus")}
         connection.emit_signal(

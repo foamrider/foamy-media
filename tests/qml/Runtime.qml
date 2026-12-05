@@ -165,6 +165,7 @@ ShellRoot {
     property string sourceName: "Spotify"
     property string sourceIcon: ""
     property bool sourceOpen: true
+    readonly property string openSourceState: FoamyI18n.t("Nothing playing")
     property bool spotifyOpen: true
     property bool youtubeOpen: true
     property bool anySourceOpen: true
