@@ -14,7 +14,7 @@ How the lists are made:
 
 - `bin/aarch64/foamy-media-helper`: sha256 `15d5bc4270da54cce61dabe3cc549309d51afe7305eb45f1d7653a307c512807`
 - `bin/x86_64/foamy-media-helper`: sha256 `e736e65da71fea20c7384d43c8dbd49860a17463fa75a2bac8bb70cd50e45dc3`
-- `native/native.pin`: source `922e6a4b7cad722c0e91bd4475e21597abf67fe6fd5ced02e416a3f743f3eb5f`, toolchain 1.99.1
+- `native/native.pin`: source `d0007288ac4f4b6cccf14a36694ca9e1da2bde52ffec54d504e70bd7dfccc06d`, toolchain 1.99.1
 
 ### Crates linked into `foamy-media-helper`
 

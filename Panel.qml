@@ -37,6 +37,23 @@ Panel {
     scope: "media"
     demanding: root.opened
   }
+  // A bar whose progress underline is on screen asks the leader's position
+  // tick for it. Its own scope, so a monitor whose bar is hidden, locked or
+  // under a fullscreen window drops out while another monitor still counts.
+  FoamyMember {
+    id: progressMember
+    scope: "media-progress"
+    demanding: root.visible && root.surfaceShown && barContent.progressShown
+  }
+
+  // Omarchy 4.6 tells the widget when a fullscreen window covers its own
+  // monitor's bar (Bar.qml injects it only into a third-party widget that
+  // accepts it); 4.5 never sets it.
+  property bool underFullscreen: false
+  readonly property bool acceptsUnderFullscreen: true
+  // This bar instance is on screen: the marquee, the bar equalizer and the
+  // underline's tick rest otherwise (Model.barSurfaceShown).
+  readonly property bool surfaceShown: Model.barSurfaceShown(root.bar, root.underFullscreen)
 
   // ---------------------------------------------------------------- settings
   // Saved values (and saves not yet reflected back) through the kit queue.
@@ -246,8 +263,17 @@ Panel {
     }
     return null
   }
-  readonly property var spotifyPlayer: Model.findSpotify(players, MprisPlaybackState.Stopped)
-  readonly property bool spotifyOpen: spotifyPlayer !== null && spotifyPlayer !== undefined
+  // Every open Spotify web app, including other browsers and profiles.
+  readonly property var spotifyWebWindows: {
+    var generation = root.toplevelGeneration
+    return BrowserSetup.spotifyWindows(root.toplevelModel ? root.toplevelModel.values || [] : [])
+  }
+  function spotifyWindowFor(player) {
+    return BrowserSetup.spotifyWindowFor(root.spotifyWebWindows, player)
+  }
+  readonly property var spotifyPlayer: Model.findSpotify(players, MprisPlaybackState.Stopped, root.spotifyWindowFor)
+  readonly property bool spotifyWeb: !!spotifyPlayer && !Model.isSpotify(spotifyPlayer)
+  readonly property bool spotifyOpen: !!spotifyPlayer || spotifyWebWindows.length > 0
   readonly property bool youtubeOpen: youtubeWindow !== null && youtubeWindow !== undefined
   readonly property bool anySourceOpen: spotifyOpen || youtubeOpen
   readonly property var youtubeCandidate: Model.findYoutube(players, youtubeWindow ? String(youtubeWindow.title || "") : "", MprisPlaybackState.Stopped, root.preference("youtubeMprisName"))
@@ -256,8 +282,8 @@ Panel {
   // an ordinary browser media tab from being treated as this YouTube app.
   readonly property var youtubePlayer: youtubeWindow ? youtubeCandidate : null
   readonly property bool youtubeHasTrack: Model.hasDisplayableTrack(youtubePlayer, MprisPlaybackState.Stopped)
-  readonly property bool spotifyHasTrack: Model.hasDisplayableTrack(spotifyPlayer, MprisPlaybackState.Stopped)
-  readonly property bool spotifyPlaying: spotifyOpen && spotifyPlayer.isPlaying === true
+  readonly property bool spotifyHasTrack: spotifyWeb || Model.hasDisplayableTrack(spotifyPlayer, MprisPlaybackState.Stopped)
+  readonly property bool spotifyPlaying: spotifyPlayer !== null && spotifyPlayer !== undefined && spotifyPlayer.isPlaying === true
   readonly property bool youtubePlaying: youtubeHasTrack && youtubePlayer.isPlaying === true
   readonly property bool bothPlaying: spotifyPlaying && youtubePlaying
   readonly property string sourceKind: selectedSource
@@ -275,9 +301,15 @@ Panel {
   readonly property string label: Model.barLabel(player, showArtist, FoamyText.cap)
   // What hovering hands the host's tooltip: bounded, and literal whatever the
   // host's Text makes of markup (Model.tooltipLabel). Without a player it
-  // says what the popup says: an open source (the YouTube window with no
-  // matching player) has nothing playing, a closed one is not running.
-  readonly property string tooltipText: live ? Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText) : Model.literalTooltip(sourceOpen ? FoamyI18n.t("Nothing playing") : FoamyI18n.t("%1 is not running", sourceName))
+  // uses the same open-source state as the popup.
+  readonly property string openSourceState: sourceKind === "spotify" ? FoamyI18n.t("Playback controls unavailable") : FoamyI18n.t("Nothing playing")
+  readonly property string tooltipText: {
+    if (!live)
+      return Model.literalTooltip(sourceOpen ? openSourceState : FoamyI18n.t("%1 is not running", sourceName))
+    if (sourceKind === "spotify" && spotifyWeb && !trackTitle && !trackArtist)
+      return FoamyI18n.t(playing ? "Playing" : "Paused")
+    return Model.tooltipLabel(player, playing ? "" : FoamyI18n.t("Paused") + " — ", FoamyText)
+  }
 
   readonly property real trackLength: live && player.lengthSupported ? Math.max(0, player.length) : 0
   // Quickshell extrapolates position between polls, so it can overshoot the
@@ -293,16 +325,17 @@ Panel {
   readonly property bool canSeek: live && player.canSeek && trackLength > 0
   readonly property bool canGoPrevious: live && player.canGoPrevious === true
   readonly property bool canGoNext: live && player.canGoNext === true
-  // Shuffle and repeat are Spotify-only: the browser reports them but ignores writes.
-  readonly property bool shuffleSupported: sourceKind === "spotify" && live && player.shuffleSupported === true
-  readonly property bool loopSupported: sourceKind === "spotify" && live && player.loopSupported === true
+  // Shuffle and repeat are native-Spotify-only: a browser reports them but
+  // ignores writes.
+  readonly property bool shuffleSupported: sourceKind === "spotify" && !spotifyWeb && live && player.shuffleSupported === true
+  readonly property bool loopSupported: sourceKind === "spotify" && !spotifyWeb && live && player.loopSupported === true
   readonly property bool volumeSupported: live && player.volumeSupported === true
   readonly property real volume: volumeSupported ? player.volume : 0
   readonly property bool shuffleOn: live && player.shuffleSupported && player.shuffle === true
   readonly property int loopState: live && player.loopSupported ? player.loopState : MprisLoopState.None
   readonly property string loopName: loopState === MprisLoopState.Track ? "track" : loopState === MprisLoopState.Playlist ? "playlist" : "off"
 
-  readonly property bool shown: Model.shouldShowWidget(spotifyPlayer, youtubePlayer, hideWhenStopped, MprisPlaybackState.Stopped)
+  readonly property bool shown: spotifyWeb || Model.shouldShowWidget(spotifyPlayer, youtubePlayer, hideWhenStopped, MprisPlaybackState.Stopped)
 
   // Source selection is shared; the leader keeps it in step with the players.
   function chooseInitialSource() {
@@ -479,13 +512,21 @@ Panel {
   // YouTube is focus-only: the plugin raises the web-app window it matched
   // (youtubeAppId) and never starts a browser, so a YouTube selection without
   // its window does nothing (the leader falls back to Spotify right after).
-  // Spotify keeps Omarchy's installer-aware launch path. True when it acted.
+  // Raise an existing Spotify web app directly. Omarchy selects or launches
+  // the native client, or starts the web app when no window is available.
   function launch() {
     if (root.sourceKind === "youtube") {
       if (!root.youtubeWindow)
         return false
       root.youtubeWindow.activate()
       return true
+    }
+    if (!root.spotifyPlayer || root.spotifyWeb) {
+      const window = root.spotifyWindowFor(root.spotifyPlayer)
+      if (window) {
+        window.activate()
+        return true
+      }
     }
     if (!bar)
       return false
@@ -561,9 +602,10 @@ Panel {
 
   // MPRIS position is only re-read when something asks for it. One tick per
   // shell (every bar reads the same player): as often as the underline gains
-  // a pixel while it shows, every half second while a popup shows the time.
+  // a pixel while one shows on screen, every half second while a popup shows
+  // the time.
   Timer {
-    running: member.isLeader && root.playing && (member.demanded || (root.showProgress && !root.vertical))
+    running: member.isLeader && root.playing && (member.demanded || progressMember.demanded)
     interval: member.demanded ? 500 : Model.progressTickInterval(root.trackLength, barContent.progressWidth)
     repeat: true
     onTriggered: if (root.player)
@@ -577,6 +619,7 @@ Panel {
 
   BarContent {
     id: barContent
+    objectName: "mediaBarContent"
     anchors.fill: parent
     vertical: root.vertical
     barSize: root.bar ? root.bar.barSize : Style.bar.sizeHorizontal
@@ -595,6 +638,7 @@ Panel {
     showProgress: root.showProgress && root.trackLength > 0
     progress: root.progress
     popupOpen: root.opened
+    onScreen: root.surfaceShown
   }
 
   // The bar overlays every widget slot with its own pointer handler for

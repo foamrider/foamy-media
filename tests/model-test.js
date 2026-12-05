@@ -98,6 +98,68 @@ test("player matching: Spotify, YouTube and the window title", () => {
   assert.strictEqual(M.findYoutube([normalVivaldiMedia]), null)
 })
 
+test("Spotify web sessions need a current page URL and an open window of their browser", () => {
+  const B = require("../BrowserSetup.js")
+  const chrome = { appId: "chrome-open.spotify.com__-Default", title: "Instant Crush • Daft Punk" }
+  const profile = { ...chrome, appId: "chrome-open.spotify.com__-Profile_2", activated: true }
+  const brave = { appId: "brave-open.spotify.com__-Default" }
+  const windows = B.spotifyWindows([brave, chrome, profile])
+  const windowFor = player => B.spotifyWindowFor(windows, player)
+  const browser = {
+    dbusName: "org.mpris.MediaPlayer2.chromium.instance42", metadata: {},
+    trackTitle: "Instant Crush", trackArtist: "Daft Punk", isPlaying: true, playbackState: 1,
+  }
+  const identified = { ...browser, metadata: { "xesam:url": "https://open.spotify.com/track/1" } }
+  const select = players => M.findSpotify(players, 0, windowFor)
+  assert.strictEqual(windowFor(identified), profile)
+  assert.strictEqual(select([identified]), identified)
+  for (const art of ["", "file:///tmp/cover", "https://i.scdn.co/image/ab67"])
+    assert.strictEqual(select([{ ...browser, trackArtUrl: art }]), null, art)
+  for (const url of ["https://open.spotify.com.evil.test/", "https://open.spotify.com@other.test/", "", ["https://open.spotify.com/"], "https://open.spotify.com/" + "x".repeat(4096)])
+    assert.strictEqual(select([{ ...browser, metadata: { "xesam:url": url } }]), null, String(url).slice(0, 50))
+  for (const dbusName of ["org.mpris.MediaPlayer2.vivaldi.instance1", "org.mpris.MediaPlayer2.chromiumx"])
+    assert.strictEqual(select([{ ...identified, dbusName }]), null)
+  for (const appId of ["chrome-youtube.com__-Default", "chrome-open.spotify.com.evil.test__-Default", "chrome-open.spotify.com__-", "chrome-open.spotify.com__-Default\n", "x".repeat(205), 7]) {
+    const otherWindows = B.spotifyWindows([{ appId }])
+    assert.strictEqual(M.findSpotify([identified], 0, player => B.spotifyWindowFor(otherWindows, player)), null)
+  }
+  assert.strictEqual(select([{ ...identified, playbackState: 0, isPlaying: false }]), null, "stopped with a stale URL")
+  const other = { ...identified, dbusName: "org.mpris.MediaPlayer2.brave.instance7" }
+  const paused = { ...identified, playbackState: 2, isPlaying: false }
+  assert.strictEqual(select([other, identified]), null, "two playing Spotify sessions are ambiguous")
+  assert.strictEqual(select([other, paused]), other, "only one playing Spotify session")
+  const native = { dbusName: "org.mpris.MediaPlayer2.spotify", trackTitle: "Native", isPlaying: false, playbackState: 2 }
+  assert.strictEqual(select([paused, native]), native)
+  assert.strictEqual(select([native, identified]), identified)
+  const nativePlaying = { ...native, isPlaying: true, playbackState: 1 }
+  assert.strictEqual(select([identified, nativePlaying]), nativePlaying)
+})
+
+test("a verified paused Edge session beats an empty stopped native client", () => {
+  const B = require("../BrowserSetup.js")
+  const edge = { appId: "msedge-open.spotify.com__-Default" }
+  const windows = B.spotifyWindows([edge])
+  const stopped = { dbusName: "org.mpris.MediaPlayer2.spotify", playbackState: 0, isPlaying: false }
+  const bridge = { dbusName: "org.mpris.MediaPlayer2.plasma-browser-integration", desktopEntry: "microsoft-edge-stable",
+    metadata: { "xesam:url": "https://open.spotify.com/track/1" }, playbackState: 2, isPlaying: false }
+  assert.strictEqual(M.findSpotify([stopped, bridge], 0, () => edge), bridge)
+  const emptyNative = { ...stopped, playbackState: 2 }
+  const webTrack = { ...bridge, trackTitle: "Web track" }
+  assert.strictEqual(M.findSpotify([emptyNative, webTrack], 0, () => edge), webTrack)
+  assert.strictEqual(B.spotifyWindowFor(windows, bridge), edge)
+  assert.strictEqual(M.findSpotify([stopped, bridge], 0, p => B.spotifyWindowFor(windows, p)), bridge)
+})
+
+test("a bar on screen: 4.6's hidden, locked and fullscreen states; 4.5 has none", () => {
+  assert.strictEqual(M.barSurfaceShown({}, undefined), true, "a 4.5 bar")
+  assert.strictEqual(M.barSurfaceShown(null, false), true)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: false }, false), true)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: true, sessionLocked: false }, false), false)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: true }, false), false)
+  assert.strictEqual(M.barSurfaceShown({ barHidden: false, sessionLocked: false }, true), false)
+  assert.strictEqual(M.barSurfaceShown({}, true), false)
+})
+
 test("the bar label and when the widget shows", () => {
   const FoamyText = require("../kit/node-loader.cjs").load("FoamyText")
   const player = { trackTitle: "Instant Crush", trackArtist: "Daft Punk", isPlaying: true }

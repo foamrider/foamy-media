@@ -138,6 +138,10 @@ ShellRoot {
   MockBar {
     id: mockBar
     moduleName: "foamy.media"
+    // Omarchy 4.6's bar state. Undefined, as on 4.5's bar, until a step
+    // sets it.
+    property var barHidden
+    property var sessionLocked
     // The commands the widget hands the bar to run.
     property var ran: []
     function run(command) {
@@ -161,6 +165,7 @@ ShellRoot {
     property string sourceName: "Spotify"
     property string sourceIcon: ""
     property bool sourceOpen: true
+    readonly property string openSourceState: FoamyI18n.t("Nothing playing")
     property bool spotifyOpen: true
     property bool youtubeOpen: true
     property bool anySourceOpen: true
@@ -528,7 +533,9 @@ ShellRoot {
     player.canGoPrevious = false
     eq(JSON.stringify(keysBorders(playerView)), JSON.stringify(["previous"]), "the keys' cursor on a disabled previous has the border")
     player.canGoPrevious = true
-    playerView.activateRequested()
+    // 4.6's PanelKeyCatcher passes the key's modifiers (4.5's passes none,
+    // and takes the extra argument as unused).
+    playerView.activateRequested(Qt.NoModifier)
     playerView.moveRequested(0, -1)
     eq(playerView.cursorKey, "seek", "up reaches the timeline")
     // Sliders (DESIGN.md "Sliders"): the cursor rings the thumb, the row
@@ -558,7 +565,9 @@ ShellRoot {
     playerView.moveRequested(1, 0)
     eq(playerView.cursorKey, "tab:youtube", "along the tabs in reading order")
     eq(JSON.stringify(keysBorders(playerView)), JSON.stringify(["tab:youtube"]), "the keys' cursor on a source tab has the accent border")
-    playerView.activateRequested()
+    // 4.6's PanelKeyCatcher passes the key's modifiers (4.5's passes none,
+    // and takes the extra argument as unused).
+    playerView.activateRequested(Qt.NoModifier)
     playerView.tabRequested(1)
     eq(JSON.stringify(player.calls), JSON.stringify(["previous", "seekBy:5", "volume:55", "select:youtube", "switch:1"]), "cursor actions")
     // The pointer takes the cursor: no stop keeps the keys' border.
@@ -1251,8 +1260,10 @@ ShellRoot {
       // With the underline off and every popup closed, nothing asks for the
       // position. An absence check, like the paused one below. A 1 s track
       // gets the shortest underline interval (1 s), so a tick that ignores
-      // the setting falls inside the window.
-      lead.save("showProgress", false)
+      // the setting falls inside the window. Every bar shows the same
+      // entry, so each one saves it here (the mock bar never reloads).
+      for (var s = 0; s < 3; s++)
+        panels.itemAt(s).save("showProgress", false)
       stand.length = 1
       eq(lead.showProgress, false, "the underline is off")
       wait.after(1200, function () {
@@ -1275,11 +1286,93 @@ ShellRoot {
         for (var i = 0; i < others.length; i++)
           eq(others[i].ticks, 0, "bar that does not lead, stand-in " + i + ": no position reads")
         lead.close()
-        lead.save("showProgress", true)
+        for (var s = 0; s < 3; s++)
+          panels.itemAt(s).save("showProgress", true)
         stand.isPlaying = true
         wait.waitFor(function () {
           return !lead.opened
-        }, 10000, controlSteps.wheel, "the leader's popup closes")
+        }, 10000, controlSteps.surfaces, "the leader's popup closes")
+      })
+    }
+    // The bar marquee, the bar equalizer and the underline's tick rest on a
+    // monitor whose bar is hidden, locked or under a fullscreen window
+    // (Omarchy 4.6), and keep going while another monitor still shows its
+    // bar, or a popup is open. A 1 s track gets the shortest underline
+    // interval, so the absence checks below would catch a tick.
+    property var leadContent: null
+    property var otherContent: null
+    property int baseTicks: 0
+    function surfaces() {
+      var lead = shell.leader()
+      var other = panels.itemAt(lead === panels.itemAt(0) ? 1 : 0)
+      leadContent = findNamed(lead, "mediaBarContent")
+      otherContent = findNamed(other, "mediaBarContent")
+      eq(lead.surfaceShown, true, "a 4.5 bar (no barHidden, sessionLocked or underFullscreen) is on screen")
+      // Bar.qml (4.6) injects underFullscreen only into a third-party widget
+      // that declares both.
+      check("underFullscreen" in lead && lead.acceptsUnderFullscreen === true, "the widget accepts 4.6's underFullscreen")
+      var long = new Array(120).join("x")
+      stand.trackTitle = long
+      for (var i = 0; i < others.length; i++)
+        others[i].trackTitle = long
+      stand.length = 1
+      wait.waitFor(function () {
+        return leadContent.panning === !FoamyMotion.reduceMotion && otherContent.panning === !FoamyMotion.reduceMotion
+      }, 5000, function () {
+        eq(findNamed(lead, "mediaBarEqualizer").stepping, !FoamyMotion.reduceMotion, "the bar equalizer steps on screen")
+        lead.underFullscreen = true
+        eq(lead.surfaceShown, false, "under a fullscreen window the leader's bar is off screen")
+        eq(leadContent.panning, false, "its title rests under a fullscreen window")
+        eq(findNamed(lead, "mediaBarEqualizer").stepping, false, "its equalizer rests under a fullscreen window")
+        eq(otherContent.panning, !FoamyMotion.reduceMotion, "another monitor's title still pans")
+        controlSteps.baseTicks = stand.ticks
+        wait.waitFor(function () {
+          return stand.ticks >= controlSteps.baseTicks + 2
+        }, 5000, controlSteps.allFullscreen, "another monitor's underline keeps the leader's tick")
+      }, "the long titles pan on screen")
+    }
+    function allFullscreen() {
+      for (var i = 0; i < 3; i++)
+        panels.itemAt(i).underFullscreen = true
+      eq(otherContent.panning, false, "every bar under a fullscreen window: no title pans")
+      controlSteps.absentTicks("every bar under a fullscreen window", function () {
+        for (var i = 0; i < 3; i++)
+          panels.itemAt(i).underFullscreen = false
+        mockBar.barHidden = true
+        eq(leadContent.panning, false, "a hidden bar's title rests")
+        eq(findNamed(shell.leader(), "mediaBarEqualizer").stepping, false, "a hidden bar's equalizer rests")
+        controlSteps.absentTicks("a hidden bar", controlSteps.locked)
+      })
+    }
+    function locked() {
+      mockBar.barHidden = false
+      mockBar.sessionLocked = true
+      eq(leadContent.panning, false, "a locked bar's title rests")
+      controlSteps.absentTicks("a locked bar", function () {
+        var lead = shell.leader()
+        // A popup still asks for the time.
+        controlSteps.baseTicks = stand.ticks
+        lead.open()
+        wait.waitFor(function () {
+          return stand.ticks >= controlSteps.baseTicks + 2
+        }, 5000, function () {
+          lead.close()
+          mockBar.sessionLocked = false
+          stand.trackTitle = "T"
+          for (var i = 0; i < others.length; i++)
+            others[i].trackTitle = "T"
+          stand.length = 200
+          wait.waitFor(function () {
+            return !lead.opened && leadContent.panning === false
+          }, 10000, controlSteps.wheel, "unlocked, the popup closes")
+        }, "an open popup re-reads the position while the bar is locked")
+      })
+    }
+    function absentTicks(label, then) {
+      var before = stand.ticks
+      wait.after(1500, function () {
+        eq(stand.ticks, before, label + ": no position reads")
+        then()
       })
     }
     // Discrete mouse-wheel notches over the widget.

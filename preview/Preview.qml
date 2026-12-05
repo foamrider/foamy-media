@@ -33,6 +33,7 @@ Item {
     readonly property string sourceName: youtube ? "YouTube" : "Spotify"
     readonly property string sourceIcon: youtube ? "\u{f16a}" : "\u{f1bc}"
     readonly property bool sourceOpen: !idle
+    readonly property string openSourceState: FoamyI18n.t("Nothing playing")
     readonly property bool spotifyOpen: !idle
     readonly property bool youtubeOpen: youtube
     readonly property bool anySourceOpen: !idle

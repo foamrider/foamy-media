@@ -248,7 +248,13 @@ PanelKeyCatcher {
         width: parent.width
         iconName: "music"
         title: view.media.sourceName
-        meta: !view.media.sourceOpen && !view.media.live ? FoamyI18n.t("Not running") : !view.media.live ? FoamyI18n.t("Nothing playing") : FoamyI18n.t(view.media.playing ? "Playing" : "Paused")
+        meta: {
+          if (view.media.live)
+            return FoamyI18n.t(view.media.playing ? "Playing" : "Paused")
+          if (!view.media.sourceOpen)
+            return FoamyI18n.t("Not running")
+          return view.media.sourceKind === "spotify" ? "" : view.media.openSourceState
+        }
         settingsHasCursor: view.hasCursor("settings")
         cursorByKeys: cursor.byKeys
         onSettingsClicked: view.media.openSettings()
@@ -320,7 +326,13 @@ PanelKeyCatcher {
             spacing: FoamyStyle.gapTiny
             Text {
               Layout.fillWidth: true
-              text: view.media.live ? (view.media.trackTitle || FoamyI18n.t("Nothing playing")) : view.media.sourceOpen ? FoamyI18n.t("Nothing playing") : FoamyI18n.t("%1 is not running", view.media.sourceName)
+              text: {
+                if (!view.media.live)
+                  return view.media.sourceOpen ? view.media.openSourceState : FoamyI18n.t("%1 is not running", view.media.sourceName)
+                if (view.media.trackTitle)
+                  return view.media.trackTitle
+                return view.media.sourceKind === "spotify" && view.media.spotifyWeb ? "" : FoamyI18n.t("Nothing playing")
+              }
               textFormat: Text.PlainText
               horizontalAlignment: Text.AlignLeft
               wrapMode: Text.WordWrap
