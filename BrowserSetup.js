@@ -71,25 +71,19 @@ function spotifyWindowFor(windows, player) {
   }
   return first
 }
-function unique(values) {
-  var result = []
-  for (var i = 0; i < values.length; i++)
-    if (values[i] && result.indexOf(values[i]) === -1) result.push(values[i])
-  return result
-}
 function suggestion(window, players) {
   var appId = String(window && window.appId || "")
+  if (appId.length > 200) return null
   var app = webApp(appId)
-  if (!app || appId.length > 200) return null
+  if (!app) return null
   var patch = {youtubeAppId:appId}
   var families = playerFamilies(family(app.browser))
-  var names = []
+  var names = new Set()
   for (var i = 0; i < (players || []).length; i++) {
     var match = /^org\.mpris\.MediaPlayer2\.([A-Za-z0-9_+-]+)(?:\.|$)/i.exec(String(players[i].dbusName || ""))
-    if (match && families.indexOf(family(match[1])) !== -1) names.push(match[1])
+    if (match && families.indexOf(family(match[1])) !== -1) names.add(match[1])
   }
-  names = unique(names)
-  if (names.length === 1) patch.youtubeMprisName = names[0]
+  if (names.size === 1) patch.youtubeMprisName = names.values().next().value
   var missing = patch.youtubeMprisName ? [] : ["youtubeMprisName"]
   return {id:appId, title:String(window.title || "YouTube"), values:patch, missing:missing}
 }
