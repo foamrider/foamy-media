@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Wayland
@@ -251,6 +252,7 @@ Panel {
 
   // The compositor's windows (a test stands in its own).
   property var toplevelModel: ToplevelManager.toplevels
+  property var hyprlandModel: Hyprland.toplevels
   readonly property var youtubeWindow: {
     if (!root.youtubeEnabled)
       return null
@@ -276,11 +278,13 @@ Panel {
   readonly property bool spotifyOpen: !!spotifyPlayer || spotifyWebWindows.length > 0
   readonly property bool youtubeOpen: youtubeWindow !== null && youtubeWindow !== undefined
   readonly property bool anySourceOpen: spotifyOpen || youtubeOpen
-  readonly property var youtubeCandidate: Model.findYoutube(players, youtubeWindow ? String(youtubeWindow.title || "") : "", MprisPlaybackState.Stopped, root.preference("youtubeMprisName"))
-  // The MPRIS service is shared by the whole browser profile. Requiring the
-  // exact web-app toplevel and Model's URL or exact title correlation keeps
-  // an ordinary browser media tab from being treated as this YouTube app.
-  readonly property var youtubePlayer: youtubeWindow ? youtubeCandidate : null
+  readonly property var youtubePlayer: {
+    if (!youtubeWindow)
+      return null
+    const browser = root.preference("youtubeMprisName")
+    const windowOwner = BrowserSetup.youtubeWindowOwner(youtubeWindow, root.toplevelModel.values, root.hyprlandModel.values, browser, Model.youtubeWindowTitleMatches)
+    return Model.findYoutube(players, youtubeWindow.title, MprisPlaybackState.Stopped, browser, windowOwner)
+  }
   readonly property bool youtubeHasTrack: Model.hasDisplayableTrack(youtubePlayer, MprisPlaybackState.Stopped)
   readonly property bool spotifyHasTrack: spotifyWeb || Model.hasDisplayableTrack(spotifyPlayer, MprisPlaybackState.Stopped)
   readonly property bool spotifyPlaying: spotifyPlayer !== null && spotifyPlayer !== undefined && spotifyPlayer.isPlaying === true

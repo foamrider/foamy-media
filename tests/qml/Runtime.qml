@@ -125,7 +125,7 @@ ShellRoot {
         },
         {
           appId: "vivaldi-youtube.com__-Default",
-          title: "B - YouTube"
+          title: "B".repeat(10000)
         }
       ], [
         {
@@ -402,6 +402,7 @@ ShellRoot {
     if (pickerRows.length === 2) {
       var chromiumRow = pickerRows[0].modelData.title === "A - YouTube" ? pickerRows[0] : pickerRows[1]
       var vivaldiRow = chromiumRow === pickerRows[0] ? pickerRows[1] : pickerRows[0]
+      check(vivaldiRow.Accessible.name.indexOf("YouTube, ") === 0 && vivaldiRow.Accessible.name.length < 300, "the oversized window title stays out of the accessible row name")
       var found = findNamed(chromiumRow, "browserMissingName")
       eq(found !== null && found.visible, false, "no note when the name was found")
       var note = findNamed(vivaldiRow, "browserMissingName")
@@ -1153,9 +1154,33 @@ ShellRoot {
         lead.toplevelModel = {
           values: [fakeYoutubeWindow]
         }
+        const tab = Object.assign({}, youtube, {
+          dbusName: youtube.dbusName + ".other",
+          trackTitle: "Ordinary tab",
+          metadata: {
+            "xesam:url": "https://www.youtube.com/watch?v=test"
+          }
+        })
+        lead.playerModel = {
+          values: [spotify, tab]
+        }
+        eq(lead.youtubePlayer, null, "an ordinary YouTube tab cannot control the dedicated app")
+        lead.toplevelModel = {
+          values: [fakeYoutubeWindow,
+            {
+              appId: "vivaldi-stable",
+              title: fakeYoutubeWindow.title + " - Vivaldi"
+            }
+          ]
+        }
         lead.playerModel = {
           values: [spotify, youtube]
         }
+        eq(lead.youtubePlayer, null, "two windows with the same video title cannot identify the player's window")
+        lead.toplevelModel = {
+          values: [fakeYoutubeWindow]
+        }
+        eq(lead.youtubePlayer && lead.youtubePlayer.trackTitle, "Example", "closing the competing window restores playback controls")
         wait.waitFor(function () {
           return Media.MediaService.selectedSource === "youtube"
         }, 10000, controlSteps.youtubeOff, "the source that starts playing last is selected")

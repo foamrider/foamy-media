@@ -47,7 +47,7 @@ test("player matching: Spotify, YouTube and the window title", () => {
     trackTitle: "A YouTube video",
     isPlaying: true,
   }
-  const youtubePaused = Object.assign({}, youtube, { isPlaying: false })
+  const youtubePaused = { ...youtube, dbusName: "org.mpris.MediaPlayer2.vivaldi.instance37", isPlaying: false }
   const normalVivaldiMedia = Object.assign({}, youtube, {
     metadata: { "xesam:url": "https://vimeo.com/123" },
   })
@@ -55,21 +55,19 @@ test("player matching: Spotify, YouTube and the window title", () => {
     dbusName: "org.mpris.MediaPlayer2.firefox.instance_1_2",
   })
 
-  assert.ok(M.isYoutube(youtube))
+  const title = "A YouTube video - YouTube"
+  assert.ok(!M.isYoutube(youtube), "a URL does not identify its window")
+  assert.ok(!M.isYoutube(youtube, "A different video - YouTube"))
+  assert.ok(M.isYoutube(youtube, title))
   assert.ok(M.isYoutube(Object.assign({}, youtube, {
-    metadata: { "xesam:url": "https://youtube.com/watch?v=dQw4w9WgXcQ" },
-  })))
-  assert.ok(!M.isYoutube(normalVivaldiMedia))
-  assert.ok(!M.isYoutube(youtubeInFirefox))
-  assert.ok(!M.isYoutube(Object.assign({}, youtube, {
-    metadata: { "xesam:url": "https://music.youtube.com/watch?v=test" },
-  })))
-  assert.ok(!M.isYoutube(Object.assign({}, youtube, {
-    metadata: { "xesam:url": "https://youtube.com.evil.test/watch?v=test" },
-  })))
-  assert.ok(!M.isYoutube(Object.assign({}, youtube, {
-    metadata: { "xesam:url": "https://youtube.com@evil.test/watch?v=test" },
-  })))
+    metadata: { "xesam:url": "https://youtube.com/watch?v=test" },
+  }), title))
+  assert.ok(!M.isYoutube(normalVivaldiMedia, title))
+  assert.ok(!M.isYoutube(youtubeInFirefox, title))
+  for (const url of ["https://music.youtube.com/watch?v=test", "https://youtube.com.evil.test/watch?v=test",
+    "https://youtube.com@evil.test/watch?v=test"]) {
+    assert.ok(!M.isYoutube({ ...youtube, metadata: { "xesam:url": url } }, title))
+  }
   assert.ok(!M.isYoutube(Object.assign({}, youtube, { metadata: {} })))
 
   const youtubeWithoutUrl = Object.assign({}, youtube, { metadata: {} })
@@ -89,10 +87,10 @@ test("player matching: Spotify, YouTube and the window title", () => {
   assert.ok(!M.isYoutube(Object.assign({}, accentedYoutube, { metadata: normalVivaldiMedia.metadata }), decomposedTitle + " - YouTube"))
 
   assert.strictEqual(M.sourceKind(desktop), "spotify")
-  assert.strictEqual(M.sourceKind(youtube), "youtube")
+  assert.strictEqual(M.sourceKind(youtube, title), "youtube")
   assert.strictEqual(M.sourceKind(normalVivaldiMedia), "")
-  assert.strictEqual(M.findYoutube([normalVivaldiMedia, youtubePaused, youtube]), youtube)
-  assert.strictEqual(M.findYoutube([youtubePaused]), youtubePaused)
+  assert.strictEqual(M.findYoutube([normalVivaldiMedia, youtubePaused, youtube], title), null)
+  assert.strictEqual(M.findYoutube([youtubePaused], title), youtubePaused)
   assert.strictEqual(M.findYoutube([youtubeWithoutUrl], "A YouTube video - YouTube"), youtubeWithoutUrl)
   assert.strictEqual(M.findYoutube([youtubeWithoutUrl], "A different video - YouTube"), null)
   assert.strictEqual(M.findYoutube([normalVivaldiMedia]), null)
