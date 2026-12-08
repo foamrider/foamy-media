@@ -34,8 +34,8 @@ function results(text, start, toLineEnd) {
     }
     if (c === '\n' && toLineEnd && depth === 0) break;
     if (/\s/.test(c)) continue;
-    if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') {
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c)) {
       if (depth === 0) break;
       depth--;
     } else if (c === ',' && depth === 0) break;
