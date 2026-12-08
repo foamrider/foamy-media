@@ -31,6 +31,50 @@ function description(appId) {
 function playerFamilies(browserFamily) {
   return browserFamily === "chrome" ? ["chrome", "chromium"] : [browserFamily]
 }
+// Native Chromium and Vivaldi put getpid() in their MPRIS instance names.
+// Other providers can name instances independently of their process.
+function nativePlayerPid(name) {
+  if (typeof name !== "string" || name.length > 255) return 0
+  var match = /^org\.mpris\.MediaPlayer2\.(?:chromium|vivaldi)\.instance([1-9][0-9]{0,9})$/.exec(name)
+  return match ? Number(match[1]) : 0
+}
+
+function youtubeWindowOwner(target, windows, clients, browserName, titleMatches) {
+  var pids = new Map()
+  for (var client of clients) {
+    var pid = client.lastIpcObject && client.lastIpcObject.pid
+    if (client.wayland && Number.isInteger(pid) && pid > 0) pids.set(client.wayland, pid)
+  }
+  var targetPid = pids.get(target)
+  var app = webApp(target.appId)
+  var browser = family(browserName)
+  var rivals = []
+  for (var other of windows) {
+    if (other === target) continue
+    var id = typeof other.appId === "string" && other.appId.length <= 200 ? other.appId : ""
+    var otherApp = webApp(id)
+    var otherBrowser = family(otherApp ? otherApp.browser : id)
+    var sameBrowser = id === target.appId || playerFamilies(otherBrowser).indexOf(browser) !== -1
+      || (app && otherBrowser === family(app.browser))
+    // Omarchy gives Chromium --app windows a host and profile in their ID.
+    var appWindow = /^[A-Za-z0-9._+-]+-[A-Za-z0-9.-]+\.[A-Za-z0-9-]+__-[^\x00-\x1f\x7f]+$/.test(id)
+    rivals.push({window:other, pid:pids.get(other), sameBrowser:sameBrowser, appWindow:appWindow})
+  }
+
+  return function(player) {
+    var owner = nativePlayerPid(player.dbusName)
+    if (owner && targetPid && owner !== targetPid) return false
+    for (var rival of rivals) {
+      if (owner && rival.pid) {
+        if (owner !== rival.pid) continue
+      } else if (!rival.sameBrowser && !(targetPid && targetPid === rival.pid)) continue
+      // A regular browser can play a hidden tab while its title differs.
+      if (!rival.appWindow || titleMatches(player, rival.window.title)) return false
+    }
+    return true
+  }
+}
+
 // Omarchy opens Spotify as an --app window. Keep every profile and browser:
 // the current media session can belong to any of them.
 function spotifyWindows(windows) {
@@ -71,27 +115,24 @@ function spotifyWindowFor(windows, player) {
   }
   return first
 }
-function unique(values) {
-  var result = []
-  for (var i = 0; i < values.length; i++)
-    if (values[i] && result.indexOf(values[i]) === -1) result.push(values[i])
-  return result
-}
 function suggestion(window, players) {
   var appId = String(window && window.appId || "")
+  if (appId.length > 200) return null
   var app = webApp(appId)
-  if (!app || appId.length > 200) return null
+  if (!app) return null
   var patch = {youtubeAppId:appId}
   var families = playerFamilies(family(app.browser))
-  var names = []
+  var names = new Set()
   for (var i = 0; i < (players || []).length; i++) {
     var match = /^org\.mpris\.MediaPlayer2\.([A-Za-z0-9_+-]+)(?:\.|$)/i.exec(String(players[i].dbusName || ""))
-    if (match && families.indexOf(family(match[1])) !== -1) names.push(match[1])
+    if (match && families.indexOf(family(match[1])) !== -1) names.add(match[1])
   }
-  names = unique(names)
-  if (names.length === 1) patch.youtubeMprisName = names[0]
+  if (names.size === 1) patch.youtubeMprisName = names.values().next().value
   var missing = patch.youtubeMprisName ? [] : ["youtubeMprisName"]
-  return {id:appId, title:String(window.title || "YouTube"), values:patch, missing:missing}
+  // The profile still identifies the row when a window supplies no usable label.
+  var title = window.title
+  if (typeof title !== "string" || !title || title.length > 300) title = "YouTube"
+  return {id:appId, title:title, values:patch, missing:missing}
 }
 // The app ID in what `omarchy-webapp-window-class https://youtube.com/`
 // printed (at most 512 bytes; Panel bounds the read), or "". Only one line

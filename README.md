@@ -94,9 +94,16 @@ While no app ID is set and no Vivaldi YouTube window (the
 default) is open, the list puts the window Omarchy names its YouTube web app
 first, marked "Omarchy's YouTube app" (the class comes from
 `omarchy-webapp-window-class`, asked when the list opens). The defaults stay
-Vivaldi's. Ordinary browser tabs are never treated as the web app. The plugin only
-controls and focuses that window: it never starts the browser, and without
-the window the YouTube tab is gone.
+Vivaldi's. Playback controls require one player from the configured browser
+whose track title matches the dedicated window. When the browser supplies a
+page URL, it must also name YouTube. For native Chromium and Vivaldi,
+the widget matches the player instance to the compositor's window process
+when both report a PID. An ordinary browser window in the same process can
+play a hidden tab, even when its visible title is different. In that case,
+the widget offers focus only. When the process cannot be identified, a
+second ordinary window of the configured browser also leaves transport
+unavailable. Closing the app removes the YouTube
+tab from the widget.
 
 ### Covers
 

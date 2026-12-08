@@ -200,7 +200,59 @@ ShellRoot {
       values: []
     }
     eq(panel.spotifyOpen, false, "the web app closed: Spotify is not running")
+    checkYoutubeTransport()
     finish()
+  }
+
+  function setWindowPids(appPid, otherPid) {
+    panel.hyprlandModel = {
+      values: [
+        {
+          wayland: webWindow,
+          lastIpcObject: {
+            pid: appPid
+          }
+        },
+        {
+          wayland: otherWindow,
+          lastIpcObject: {
+            pid: otherPid
+          }
+        }
+      ]
+    }
+  }
+
+  function checkYoutubeTransport() {
+    webWindow.appId = "chrome-youtube.com__-Default"
+    webWindow.title = "Instant Crush - YouTube"
+    otherWindow.appId = "firefox"
+    otherWindow.title = webWindow.title + " — Mozilla Firefox"
+    panel.settings = {
+      id: "foamy.media",
+      youtubeAppId: webWindow.appId,
+      youtubeMprisName: "chromium"
+    }
+    panel.toplevelModel = {
+      values: [otherWindow, webWindow]
+    }
+    setWindowPids(4242, 5000)
+    panel.selectSource("youtube")
+    eq(panel.skipNext(), true, "Firefox showing the same video leaves Chromium transport available")
+    otherWindow.appId = "chromium"
+    eq(panel.skipNext(), true, "a different Chromium process leaves the app controllable")
+    otherWindow.title = "Inbox - Chromium"
+    setWindowPids(4242, 4242)
+    eq(panel.skipPrevious(), false, "a background tab in the app's browser process could own playback")
+    setWindowPids(5000, 4242)
+    eq(panel.skipPrevious(), false, "the browser player belongs to the other process")
+    panel.hyprlandModel = {
+      values: []
+    }
+    eq(panel.skipPrevious(), false, "without compositor PIDs a Chromium window could own playback")
+    otherWindow.appId = "firefox"
+    otherWindow.title = webWindow.title
+    eq(panel.skipNext(), true, "without compositor PIDs Firefox does not claim Chromium transport")
   }
 
   function finish() {

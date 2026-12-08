@@ -49,17 +49,15 @@ function youtubeWindowTitleMatches(player, windowTitle) {
   return title !== "" && toplevelTitle === title + " - YouTube"
 }
 
-// Vivaldi does not currently publish xesam:url for the dedicated web app. If
-// it appears in a future release, use it; otherwise require the MPRIS title to
-// match the exact YouTube toplevel title supplied by Panel.qml. The panel only
-// supplies that title after it finds the dedicated app ID.
+// The URL identifies a site shared by ordinary tabs. The configured window
+// must also show the player's title, including when the browser omits the URL.
 function isYoutube(player, youtubeWindowTitle, browserName) {
   if (!player) return false
   var dbusName = String(player.dbusName || "").toLowerCase()
   var prefix = "org.mpris.mediaplayer2." + String(browserName || "vivaldi").toLowerCase()
   if (dbusName !== prefix && dbusName.indexOf(prefix + ".") !== 0) return false
   var pageUrl = player.metadata && player.metadata["xesam:url"]
-  if (pageUrl !== undefined && pageUrl !== null && pageUrl !== "") return isYoutubePageUrl(pageUrl)
+  if (pageUrl !== undefined && pageUrl !== null && pageUrl !== "" && !isYoutubePageUrl(pageUrl)) return false
   return youtubeWindowTitleMatches(player, youtubeWindowTitle)
 }
 
@@ -70,11 +68,16 @@ function sourceKind(player, youtubeWindowTitle, browserName) {
 }
 
 // `players` can be a Qt sequence, so it is walked by index.
-function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName) {
+function findSource(players, kind, youtubeWindowTitle, stoppedState, browserName, windowOwner) {
   var list = players && players.length !== undefined ? players : []
   var matching = []
-  for (var i = 0; i < list.length; i++)
-    if (sourceKind(list[i], youtubeWindowTitle, browserName) === kind) matching.push(list[i])
+  for (var i = 0; i < list.length; i++) {
+    if (sourceKind(list[i], youtubeWindowTitle, browserName) !== kind) continue
+    if (windowOwner && !windowOwner(list[i])) continue
+    // Playback state cannot distinguish two sessions reporting the same video.
+    if (kind === "youtube" && matching.length) return null
+    matching.push(list[i])
+  }
   return pickPlayer(matching, stoppedState)
 }
 
@@ -120,8 +123,8 @@ function findSpotify(players, stoppedState, windowForPlayer) {
   return pickPlayer([native, web[0]], stoppedState)
 }
 
-function findYoutube(players, youtubeWindowTitle, stoppedState, browserName) {
-  return findSource(players, "youtube", youtubeWindowTitle, stoppedState, browserName)
+function findYoutube(players, youtubeWindowTitle, stoppedState, browserName, windowOwner) {
+  return findSource(players, "youtube", youtubeWindowTitle, stoppedState, browserName, windowOwner)
 }
 
 // Single-line cap for untrusted MPRIS title, artist and album text.
