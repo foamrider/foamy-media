@@ -19,6 +19,15 @@ test('a suggestion is the window to focus and the player to control', () => {
     assert.deepEqual(B.suggestion({...window, appId}, both).values, {youtubeAppId:appId, youtubeMprisName:name}, appId)
 })
 
+test('picker rows keep the profile selectable when its window title is oversized', () => {
+  const title = '🎵'.repeat(150)
+  for (const [input, expected] of [[title, title], [title + 'x', 'YouTube'], [null, 'YouTube']]) {
+    const [row] = B.candidates([{...window, title: input}], players)
+    assert.equal(row.title, expected)
+    assert.equal(row.values.youtubeAppId, window.appId)
+  }
+})
+
 test('windows that are not a YouTube web app, or with unsafe names, give no suggestion', () => {
   assert.equal(B.suggestion({appId:'vivaldi-stable',title:'Example - YouTube'},players),null)
   assert.equal(B.webApp('vivaldi-youtube.com.evil.test__-Default'),null)

@@ -85,7 +85,7 @@ def run_host(host):
         (line.split("FOAMY RESULT ", 1)[1] for line in log.splitlines() if "FOAMY RESULT" in line), "no result"
     )
     failures = r.failures() + [f"FOAMY FAIL host command: {line}" for line in r.host_commands()]
-    for name, expected in ((BROWSER, []), (BRIDGE, ["Next", "Pause", "Play", "Next"])):
+    for name, expected in ((BROWSER, ["Next", "Next", "Next"]), (BRIDGE, ["Next", "Pause", "Play", "Next"])):
         logfile = r.base / (name + ".log")
         lines = logfile.read_text().splitlines() if logfile.exists() else []
         calls = [s.removeprefix("FAKE CALL ") for s in lines if s.startswith("FAKE CALL ")]
